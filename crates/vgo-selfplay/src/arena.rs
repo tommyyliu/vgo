@@ -123,6 +123,16 @@ struct Arguments {
     /// Root exploration noise for the opponent seat, when it should differ.
     #[arg(long)]
     opponent_root_exploration_noise: Option<f64>,
+    /// Low-budget search options, comma-separated: `fpu=R`, `top=K`,
+    /// `prior-ties`, `gumbel=M` with `gumbel-noise=S`, `gumbel-visit-offset=C`,
+    /// `gumbel-value-scale=C`, `gumbel-raw-values`. See
+    /// `SearchConfig::apply_options`. Empty is the plain search.
+    #[arg(long, default_value = "")]
+    search_options: String,
+    /// Search options for the opponent seat. Defaults to `--search-options`,
+    /// so pass an empty string to give the opponent the plain search.
+    #[arg(long)]
+    opponent_search_options: Option<String>,
     /// Leaves evaluated together per simulation round; above one a single game
     /// keeps that many evaluations in flight. It changes which nodes get
     /// explored, so both seats want the same value -- except when the width
@@ -320,8 +330,12 @@ fn search_config(
     maximum_candidates: usize,
     widening_coefficient: f64,
     root_exploration_noise: f64,
+    options: &str,
 ) -> SearchConfig {
     let mut config = SearchConfig::canary(simulations);
+    config
+        .apply_options(options)
+        .expect("search options are checked by validate_arguments");
     config.maximum_candidates = maximum_candidates.max(config.initial_candidates);
     config.widening_coefficient = widening_coefficient;
     config.root_exploration_noise = root_exploration_noise;
@@ -348,6 +362,28 @@ fn validate_arguments(arguments: &Arguments) -> Result<(), &'static str> {
                 != 0.0)
     {
         return Err("tree reuse requires zero root exploration noise for that seat");
+    }
+    for options in
+        std::iter::once(&arguments.search_options).chain(arguments.opponent_search_options.as_ref())
+    {
+        if SearchConfig::canary(1).apply_options(options).is_err() {
+            return Err("--search-options and --opponent-search-options must parse");
+        }
+    }
+    let gumbel = |options: &str| {
+        let mut config = SearchConfig::canary(1);
+        config.apply_options(options).is_ok() && config.gumbel.is_some()
+    };
+    if (arguments.tree_reuse && gumbel(&arguments.search_options))
+        || (arguments.opponent_tree_reuse
+            && gumbel(
+                arguments
+                    .opponent_search_options
+                    .as_deref()
+                    .unwrap_or(&arguments.search_options),
+            ))
+    {
+        return Err("tree reuse does not support a Gumbel root");
     }
     if !(0.0..=1.0).contains(&arguments.random_stop_probability) {
         return Err("random stop probability must be in [0, 1]");
@@ -443,6 +479,7 @@ fn seats<'a>(
                 arguments.maximum_candidates,
                 arguments.widening_coefficient,
                 arguments.root_exploration_noise,
+                &arguments.search_options,
             ),
             tree_reuse: arguments.tree_reuse,
         },
@@ -465,6 +502,10 @@ fn seats<'a>(
                 arguments
                     .opponent_root_exploration_noise
                     .unwrap_or(arguments.root_exploration_noise),
+                arguments
+                    .opponent_search_options
+                    .as_deref()
+                    .unwrap_or(&arguments.search_options),
             ),
             tree_reuse: arguments.opponent_tree_reuse,
         },
@@ -870,6 +911,8 @@ fn run_match(
             "  \"opponent_search\": {},\n",
             "  \"opponent_simulations_per_move\": {},\n",
             "  \"coarse_pool\": {},\n",
+            "  \"search_options\": {},\n",
+            "  \"opponent_search_options\": {},\n",
             "  \"average_plies\": {:.3},\n",
             "  \"wall_seconds\": {:.6},\n",
             "  \"model_evaluations\": {},\n",
@@ -904,6 +947,13 @@ fn run_match(
             .opponent_simulations
             .unwrap_or(arguments.simulations),
         arguments.coarse_pool,
+        serde_json::Value::from(arguments.search_options.as_str()),
+        serde_json::Value::from(
+            arguments
+                .opponent_search_options
+                .as_deref()
+                .unwrap_or(&arguments.search_options),
+        ),
         totals.plies as f64 / games as f64,
         elapsed,
         candidate_metrics.requests,
@@ -946,7 +996,7 @@ mod tests {
 
     #[test]
     fn coarse_sampling_is_applied_to_search_config() {
-        let configured = search_config(19, 8, 1, 96, 2.0, 0.0);
+        let configured = search_config(19, 8, 1, 96, 2.0, 0.0, "");
         assert_eq!(configured.simulations, 19);
         assert_eq!(configured.coarse_pool, 8);
     }

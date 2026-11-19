@@ -1,6 +1,6 @@
 use vgo_core::{Analysis, Color, Phase, Position};
 
-use super::{SearchConfig, SearchStats};
+use super::{GumbelConfig, SearchConfig, SearchStats};
 use crate::{
     Action, Candidate, CandidateSequence, CandidateSource, Evaluation, EvaluationError, Evaluator,
     FineGrid,
@@ -41,6 +41,26 @@ pub(super) struct Child {
 }
 
 impl Child {
+    fn fresh(candidate: Candidate, policy_logit: f64) -> Self {
+        Self {
+            candidate,
+            refused: false,
+            policy_logit,
+            prior: 0.0,
+            beta: None,
+            proposal_count: 0,
+            visits: 0,
+            virtual_visits: 0,
+            black_value_sum: 0.0,
+            node: None,
+        }
+    }
+
+    /// Simulations started through this child, finished or still in flight.
+    fn started(&self) -> u32 {
+        self.visits + self.virtual_visits
+    }
+
     pub(super) fn black_value(&self) -> f64 {
         if self.visits == 0 {
             0.0
@@ -83,6 +103,52 @@ pub(crate) struct Node {
     /// Whether this node is the search root. Only the root takes exploration
     /// noise, so the flag has to survive being moved into the tree.
     pub(super) is_root: bool,
+    /// The root's Gumbel state, once it has drawn its moves. Boxed so every
+    /// other node pays one pointer for it.
+    pub(super) gumbel: Option<Box<GumbelRoot>>,
+}
+
+/// What a Gumbel root keeps between simulations.
+pub(super) struct GumbelRoot {
+    /// `g + logit` for each child the root considers, aligned with `children`,
+    /// and `None` for the pass when it is kept only as the fallback move.
+    scores: Vec<Option<f64>>,
+    /// Sequential Halving's visit target for each simulation, by index.
+    schedule: Vec<u32>,
+}
+
+/// Seeds the Gumbel draw apart from candidate sampling at the same node.
+const GUMBEL_STREAM: u64 = 0x6a09_e667_f3bc_c908;
+
+/// The visit count Sequential Halving wants the next simulation to raise, for
+/// each simulation in turn: `mctx`'s `get_sequence_of_considered_visits`.
+///
+/// Each phase visits every surviving move the same number of times, about
+/// `simulations / (log2(m) * survivors)`, then keeps the better half. A
+/// simulation goes to the best-scoring move whose count equals its entry, so
+/// the halving needs no list of survivors: a dropped move simply never has the
+/// count that is asked for again.
+pub(super) fn considered_visit_schedule(considered: usize, simulations: u32) -> Vec<u32> {
+    let total = simulations as usize;
+    if considered <= 1 {
+        return (0..simulations).collect();
+    }
+    let phases = (considered as f64).log2().ceil() as usize;
+    let mut schedule = Vec::with_capacity(total);
+    let mut visits = vec![0_u32; considered];
+    let mut survivors = considered;
+    while schedule.len() < total {
+        let rounds = (total / (phases * survivors)).max(1);
+        for _ in 0..rounds {
+            schedule.extend_from_slice(&visits[..survivors]);
+            for count in &mut visits[..survivors] {
+                *count += 1;
+            }
+        }
+        survivors = (survivors / 2).max(2);
+    }
+    schedule.truncate(total);
+    schedule
 }
 
 pub(super) enum FineGridCache {
@@ -148,6 +214,7 @@ impl Node {
             coarse_budget: None,
             fine_grid: FineGridCache::Uninitialized,
             is_root: false,
+            gumbel: None,
         }
     }
 
@@ -171,6 +238,7 @@ impl Node {
             coarse_budget: None,
             fine_grid: FineGridCache::Unavailable,
             is_root: false,
+            gumbel: None,
         }
     }
 
@@ -238,6 +306,14 @@ impl Node {
     }
 
     pub(super) fn widen(&mut self, config: SearchConfig, stats: &mut SearchStats) {
+        if self.is_root
+            && let Some(gumbel) = config.gumbel
+        {
+            if self.gumbel.is_none() {
+                self.widen_gumbel(config, gumbel, stats);
+            }
+            return;
+        }
         let progressive = (config.widening_coefficient
             * f64::from(self.visits + 1).powf(config.widening_exponent))
         .ceil() as usize;
@@ -250,15 +326,11 @@ impl Node {
             if self.coarse_budget.is_some_and(|budget| budget >= desired) {
                 return;
             }
-            if matches!(self.fine_grid, FineGridCache::Uninitialized) {
-                self.fine_grid = self
-                    .evaluation
-                    .as_ref()
-                    .expect("playable nodes are evaluated")
-                    .fine_grid(&self.position, config.coarse_pool)
-                    .map_or(FineGridCache::Unavailable, FineGridCache::Ready);
-            }
+            let fresh = self.ensure_fine_grid(config);
             if matches!(self.fine_grid, FineGridCache::Ready(_)) {
+                if fresh && self.is_root && config.root_top_candidates > 0 {
+                    self.add_top_candidates(config.root_top_candidates, stats);
+                }
                 // Root only. The training target is the root visit
                 // distribution, so that is where diversifying the proposal
                 // changes what gets learned; noising deeper nodes would spend
@@ -310,6 +382,271 @@ impl Node {
             }
         }
         normalize_priors(&mut self.children);
+    }
+
+    /// Build the fine grid on first use, and say whether this call built it.
+    fn ensure_fine_grid(&mut self, config: SearchConfig) -> bool {
+        if !matches!(self.fine_grid, FineGridCache::Uninitialized) {
+            return false;
+        }
+        self.fine_grid = self
+            .evaluation
+            .as_ref()
+            .expect("playable nodes are evaluated")
+            .fine_grid(&self.position, config.coarse_pool)
+            .map_or(FineGridCache::Unavailable, FineGridCache::Ready);
+        true
+    }
+
+    /// Add the `count` placements the policy rates highest as children, ahead
+    /// of any sampled candidate. See [`SearchConfig::root_top_candidates`].
+    fn add_top_candidates(&mut self, count: usize, stats: &mut SearchStats) {
+        let FineGridCache::Ready(grid) = &self.fine_grid else {
+            return;
+        };
+        let top = grid.top_cells(count, || 0.0);
+        let evaluation = self
+            .evaluation
+            .as_ref()
+            .expect("playable nodes are evaluated");
+        for (point, _, _) in top {
+            let action = Action::Place(point);
+            self.children.push(Child::fresh(
+                Candidate {
+                    action,
+                    source: CandidateSource::AreaSequence,
+                },
+                evaluation.policy_logit(action),
+            ));
+            stats.generated_candidates += 1;
+        }
+    }
+
+    /// Draw the root's moves for Gumbel search, once: the top `m` of
+    /// `logit + g` over every legal placement and the pass, without
+    /// replacement. See [`GumbelConfig`].
+    ///
+    /// The pass is always a child, as it is under PUCT, because it is the move
+    /// that can never be refused. When it misses the top `m` it is kept with no
+    /// score and is chosen only if every considered move is refused.
+    fn widen_gumbel(
+        &mut self,
+        config: SearchConfig,
+        gumbel: GumbelConfig,
+        stats: &mut SearchStats,
+    ) {
+        debug_assert!(self.children.is_empty(), "a Gumbel root draws once");
+        let scale = gumbel.noise_scale;
+        let mut rng = crate::candidates::splitmix64(self.sample_rng ^ GUMBEL_STREAM);
+        let mut noise = move || {
+            if scale == 0.0 {
+                return 0.0;
+            }
+            rng = crate::candidates::splitmix64(rng);
+            // Gumbel(0, 1) by inversion; the floor keeps ln(0) out.
+            let uniform = crate::candidates::unit_f64(rng).max(f64::MIN_POSITIVE);
+            -scale * (-uniform.ln()).ln()
+        };
+        let wanted = gumbel.considered.max(1);
+        if config.coarse_pool > 0 {
+            self.ensure_fine_grid(config);
+        }
+        let evaluation = self
+            .evaluation
+            .as_ref()
+            .expect("playable nodes are evaluated");
+        // (candidate, logit + g), placements first so a tie keeps a placement.
+        let mut pool = Vec::new();
+        if let FineGridCache::Ready(grid) = &self.fine_grid {
+            for (point, _, score) in grid.top_cells(wanted, &mut noise) {
+                pool.push((
+                    Candidate {
+                        action: Action::Place(point),
+                        source: CandidateSource::AreaSequence,
+                    },
+                    score,
+                ));
+            }
+        } else {
+            // A policy with no spatial map: rank the legacy sequence instead,
+            // as far as the node's candidate ceiling.
+            let mut sequence = CandidateSequence::new(&self.position, self.match_seed);
+            while pool.len() < config.maximum_candidates {
+                let Some(candidate) = sequence.next_candidate() else {
+                    break;
+                };
+                if !matches!(candidate.action, Action::Pass) {
+                    let score = evaluation.policy_logit(candidate.action) + noise();
+                    pool.push((candidate, score));
+                }
+            }
+        }
+        pool.push((
+            Candidate {
+                action: Action::Pass,
+                source: CandidateSource::Pass,
+            },
+            evaluation.policy_logit(Action::Pass) + noise(),
+        ));
+        pool.sort_by(|left, right| right.1.total_cmp(&left.1));
+        let considered = pool.len().min(wanted);
+        let mut scores = Vec::with_capacity(considered + 1);
+        for (rank, (candidate, score)) in pool.into_iter().enumerate() {
+            let is_pass = matches!(candidate.action, Action::Pass);
+            if rank >= considered && !is_pass {
+                continue;
+            }
+            let policy_logit = evaluation.policy_logit(candidate.action);
+            self.children.push(Child::fresh(candidate, policy_logit));
+            scores.push((rank < considered).then_some(score));
+            if !is_pass {
+                stats.generated_candidates += 1;
+            }
+        }
+        normalize_priors(&mut self.children);
+        self.gumbel = Some(Box::new(GumbelRoot {
+            scores,
+            schedule: considered_visit_schedule(considered, config.simulations),
+        }));
+    }
+
+    /// `sigma(completed q)` for every child, from the mover's side: `mctx`'s
+    /// `qtransform_completed_by_mix_value`.
+    ///
+    /// A visited child's value is its mean. An unvisited one takes the mixed
+    /// value: the node's own evaluation blended with the prior-weighted mean of
+    /// its visited children, so a move nobody has tried is assumed about as
+    /// good as the ones that were. Refused children get a value but are never
+    /// asked for it.
+    fn gumbel_sigma(&self, gumbel: GumbelConfig) -> Vec<f64> {
+        let perspective = if self.position.to_move() == Color::Black {
+            1.0
+        } else {
+            -1.0
+        };
+        let own = self
+            .evaluation
+            .as_ref()
+            .expect("playable nodes are evaluated")
+            .current_value;
+        let live = || self.children.iter().filter(|child| !child.refused);
+        let mut visits = 0.0;
+        let mut visited_prior = 0.0;
+        let mut weighted = 0.0;
+        let mut most = 0_u32;
+        for child in live() {
+            most = most.max(child.visits);
+            if child.visits > 0 {
+                visits += f64::from(child.visits);
+                let prior = child.prior.max(f64::MIN_POSITIVE);
+                visited_prior += prior;
+                weighted += prior * perspective * child.black_value();
+            }
+        }
+        let mixed = if visited_prior > 0.0 {
+            (own + visits * weighted / visited_prior) / (visits + 1.0)
+        } else {
+            own
+        };
+        let completed = self
+            .children
+            .iter()
+            .map(|child| {
+                if child.visits > 0 {
+                    perspective * child.black_value()
+                } else {
+                    mixed
+                }
+            })
+            .collect::<Vec<_>>();
+        let (low, high) = if gumbel.rescale_values {
+            self.children
+                .iter()
+                .zip(&completed)
+                .filter(|(child, _)| !child.refused)
+                .fold(
+                    (f64::INFINITY, f64::NEG_INFINITY),
+                    |(low, high), (_, &q)| (low.min(q), high.max(q)),
+                )
+        } else {
+            (-1.0, 1.0)
+        };
+        let span = (high - low).max(1e-8);
+        let weight = (gumbel.visit_offset + f64::from(most)) * gumbel.value_scale;
+        completed
+            .into_iter()
+            .map(|q| weight * (q - low) / span)
+            .collect()
+    }
+
+    /// The root child the next simulation should take under Sequential
+    /// Halving, or `None` when this is not a Gumbel root or nothing it
+    /// considers is still playable.
+    ///
+    /// The simulation goes to the best `g + logit + sigma(q)` among considered
+    /// moves started exactly as often as the schedule asks. In-flight descents
+    /// count as started, so a leaf batch fills different slots. If no move
+    /// matches -- a refusal removed it, or the search ran past its plan -- the
+    /// least-started moves compete instead.
+    pub(super) fn select_gumbel(&self, gumbel: GumbelConfig) -> Option<usize> {
+        let root = self.gumbel.as_ref()?;
+        let live = |index: &usize| root.scores[*index].is_some() && !self.children[*index].refused;
+        let fewest = (0..self.children.len())
+            .filter(live)
+            .map(|index| self.children[index].started())
+            .min()?;
+        let wanted = root
+            .schedule
+            .get((self.visits + self.virtual_visits) as usize)
+            .copied()
+            .filter(|&target| {
+                (0..self.children.len())
+                    .filter(live)
+                    .any(|index| self.children[index].started() == target)
+            })
+            .unwrap_or(fewest);
+        let sigma = self.gumbel_sigma(gumbel);
+        (0..self.children.len())
+            .filter(live)
+            .filter(|&index| self.children[index].started() == wanted)
+            .map(|index| (index, root.scores[index].unwrap_or(0.0) + sigma[index]))
+            .max_by(|left, right| {
+                left.1
+                    .total_cmp(&right.1)
+                    .then_with(|| right.0.cmp(&left.0))
+            })
+            .map(|(index, _)| index)
+    }
+
+    /// The root's children in the order a Gumbel search would play them:
+    /// considered moves by visits, then by `g + logit + sigma(q)`, then the
+    /// rest by visits. Refused children are left out. `None` when this is not a
+    /// Gumbel root or no considered move survived.
+    pub(super) fn gumbel_order(&self, gumbel: GumbelConfig) -> Option<Vec<usize>> {
+        let root = self.gumbel.as_ref()?;
+        let sigma = self.gumbel_sigma(gumbel);
+        let (mut considered, mut rest): (Vec<usize>, Vec<usize>) = (0..self.children.len())
+            .filter(|&index| !self.children[index].refused)
+            .partition(|&index| root.scores[index].is_some());
+        if considered.is_empty() {
+            return None;
+        }
+        let score = |index: usize| root.scores[index].unwrap_or(0.0) + sigma[index];
+        considered.sort_by(|&left, &right| {
+            self.children[right]
+                .visits
+                .cmp(&self.children[left].visits)
+                .then_with(|| score(right).total_cmp(&score(left)))
+                .then_with(|| left.cmp(&right))
+        });
+        rest.sort_by(|&left, &right| {
+            self.children[right]
+                .visits
+                .cmp(&self.children[left].visits)
+                .then_with(|| left.cmp(&right))
+        });
+        considered.extend(rest);
+        Some(considered)
     }
 
     /// Extend the visit-count progressive-widening budget with IID coarse-to-fine
@@ -419,6 +756,20 @@ impl Node {
         } else {
             -1.0
         };
+        let first_play = config.first_play_reduction.map_or(0.0, |reduction| {
+            let visited = self
+                .children
+                .iter()
+                .filter(|child| !child.refused && child.started() > 0)
+                .map(|child| child.prior)
+                .sum::<f64>();
+            let own = self
+                .evaluation
+                .as_ref()
+                .expect("playable nodes are evaluated")
+                .current_value;
+            own - reduction * visited.sqrt()
+        });
         self.children
             .iter()
             .enumerate()
@@ -434,7 +785,7 @@ impl Node {
                 let pending = f64::from(child.virtual_visits);
                 let total = f64::from(child.visits) + pending;
                 let exploitation = if total == 0.0 {
-                    0.0
+                    first_play
                 } else {
                     // Pending descents contribute -1 from the mover's perspective.
                     (perspective * child.black_value_sum - pending) / total
@@ -475,7 +826,10 @@ pub(super) fn select_playable_child(
     config: SearchConfig,
 ) -> Option<(usize, Option<vgo_core::MoveResult>)> {
     while node.children.iter().any(|child| !child.refused) {
-        let index = node.select_child(config);
+        let index = config
+            .gumbel
+            .and_then(|gumbel| node.select_gumbel(gumbel))
+            .unwrap_or_else(|| node.select_child(config));
         // Already expanded, so the rules accepted it when it was expanded.
         if node.children[index].node.is_some() {
             return Some((index, None));

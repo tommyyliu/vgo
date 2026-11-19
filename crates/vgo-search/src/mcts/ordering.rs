@@ -2,7 +2,13 @@ use vgo_core::Color;
 
 use super::ChildSummary;
 
-pub(super) fn preferred_child_indices(children: &[ChildSummary], to_move: Color) -> Vec<usize> {
+/// Children by visits, then by the mover's value, then by index. With
+/// `prior_ties` a visit tie goes to the higher prior before value is consulted.
+pub(super) fn preferred_child_indices(
+    children: &[ChildSummary],
+    to_move: Color,
+    prior_ties: bool,
+) -> Vec<usize> {
     let perspective = if to_move == Color::Black { 1.0 } else { -1.0 };
     let mut indices = (0..children.len()).collect::<Vec<_>>();
     indices.sort_by(|left, right| {
@@ -11,6 +17,13 @@ pub(super) fn preferred_child_indices(children: &[ChildSummary], to_move: Color)
         children[right]
             .visits
             .cmp(&children[left].visits)
+            .then_with(|| {
+                if prior_ties {
+                    children[right].prior.total_cmp(&children[left].prior)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
             .then_with(|| {
                 (perspective * children[right].black_value)
                     .total_cmp(&(perspective * children[left].black_value))
@@ -31,8 +44,9 @@ pub(super) fn sampled_child_indices(
     to_move: Color,
     temperature: f64,
     rng_state: u64,
+    prior_ties: bool,
 ) -> Vec<usize> {
-    let deterministic = preferred_child_indices(children, to_move);
+    let deterministic = preferred_child_indices(children, to_move, prior_ties);
     let exponent = 1.0 / temperature;
     // Scale by the maximum visit count before exponentiating: visits^(1/t) with a
     // small temperature overflows f64 for even modest visit counts (128^100), and
