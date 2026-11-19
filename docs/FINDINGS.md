@@ -18,12 +18,20 @@ What the project has learned, and how results get decided. Dated detail is in
 |---|---|
 | Value targets on 16 positions per game, at total value weight 1/16 (2026-11-04) | Two seeds trained on update 23's own window, 8 epochs as update 23 was, beat update 23 and its seed twin 172-28 on 1/38 at 800 simulations, every match 43-7; colour-swapped pairs 73-1. On a 450k window, 16 labels per game had the best held-out value MSE (0.58 against 0.99 unthinned), and policy KL fell as the value weight fell, flat at the no-value bound from 1/8 down. The loop now trains this on a 450k window, 3 epochs, 5% turnover |
 
+## Measured, not yet adopted
+
+| Result | Evidence |
+|---|---|
+| A Gumbel root (`gumbel=16`) plays far better than plain PUCT at small budgets, and on the big board at every budget measured (2026-11-19) | Same network both seats, 100 games per cell, Gumbel's score against plain at equal simulations. 1/38: 100% at 8, 98% at 32, 94% at 200, 76% at 800 (with 32 moves). 1/18: 79% at 8, 73% at 32, then 52% at 200 and 46% at 800. Repeated on a second network (update 170): 83% and 95% at 8, 52% and 96% at 200. Plain search at 8 lost to its own raw policy, 57% and 94%. It costs 1-3% more time per move. An option in the arena and the browser (`searchWithOptions`), not yet a default anywhere; generation would need Gumbel's improved-policy target first. Detail: `artifacts/low-budget-2026-11-19/REPORT.md` |
+
 ## Closed ideas
 
 Don't reopen these without new evidence.
 
 | Idea | Verdict |
 |---|---|
+| First-play reduction at small budgets | No effect: 51% and 51% against plain at 8 simulations, 50% and 47% at 32, on 1/18 and 1/38. Kept as option `fpu=R` |
+| Plain search is weak at small budgets because the sampler misses good moves | Refuted: sampling the plain seat's candidates closer to the policy (coarse pool 4, or 1 = the exact policy) made it lose more to the raw policy, 75% and 82% against 57% on 1/18 |
 | Warm-started incremental training | Lost 41-7 to a from-scratch model on the same corpus |
 | Muon optimizer | Led early A/Bs, overtaken by update 24 |
 | Bigger nets at this compute | Dead end. One doubling of simulations is worth about 61 Elo |
