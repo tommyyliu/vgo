@@ -607,7 +607,8 @@ print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()[:8])" "$onnx")
 import random, sys
 pool = [line for line in sys.stdin.read().splitlines() if line]
 count = min(int(sys.argv[1]), len(pool))
-print('\n'.join(random.Random(int(sys.argv[2])).sample(pool, count)))
+for model in random.Random(int(sys.argv[2])).sample(pool, count):
+    print(model)
 " "$((anchor_samples - 1))" "$update" <<< "$(printf '%s\n' "${pool[@]}")"
       )
       [ -n "$reference" ] && chosen=("$reference" "${chosen[@]}")
