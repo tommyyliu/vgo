@@ -1,3 +1,5 @@
+use std::fmt;
+
 use vgo_core::Color;
 
 use super::ordering::preferred_child_indices;
@@ -269,7 +271,7 @@ pub struct ChildSummary {
     pub beta: Option<f64>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SearchResult {
     pub action: Action,
     pub children: Vec<ChildSummary>,
@@ -282,6 +284,23 @@ pub struct SearchResult {
     /// order rather than a single choice so a caller that cannot play the first
     /// action falls back through the same ranking the selection policy produced.
     pub(super) order: Vec<usize>,
+}
+
+impl fmt::Debug for SearchResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut result = f.debug_struct("SearchResult");
+        result
+            .field("action", &self.action)
+            .field("children", &self.children)
+            .field("stats", &self.stats)
+            .field("order", &self.order);
+        // vgo-verify hashes this output. Preserve its PUCT digest when there
+        // is no completed-Q policy to report.
+        if let Some(policy) = &self.completed_q_policy {
+            result.field("completed_q_policy", policy);
+        }
+        result.finish()
+    }
 }
 
 impl SearchResult {
