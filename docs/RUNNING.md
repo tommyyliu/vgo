@@ -203,6 +203,19 @@ Checkpoints without this field retain the original two-norm architecture.
 Warm starts inherit the checkpoint's architecture. For the bulk loop, set
 `VGO_NORMS_PER_BLOCK`; compare fresh training runs before changing a campaign.
 
+### Gumbel self-play
+
+Set `VGO_GUMBEL_CANDIDATES=32` in the bulk loop to sample 32 root moves by
+Gumbel-top-k and allocate searches by sequential halving. Rating matches then
+use the same number of root candidates on both seats. Self-play uses Gumbel
+noise on full turns outside the tail. Fast and tail turns use the same root
+algorithm with noise zero.
+
+Gumbel replay stores actual root visits and a separate policy target in each
+cell. The target and loss use the conditional distribution over the root's
+returned legal moves including pass, with logits `policy_logit + sigma(completed_q)`.
+Earlier shards continue to use their visit-derived targets.
+
 ### Randomized search-budget experiment
 
 The continuous generator accepts `--full-search-fraction 0.25

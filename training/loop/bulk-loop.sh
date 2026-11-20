@@ -125,6 +125,13 @@ telemetry_seconds="${VGO_TELEMETRY_SECONDS:-30}"
 simulations="${VGO_SIMULATIONS:-1000}"
 full_search_fraction="${VGO_FULL_SEARCH_FRACTION:-1.0}"
 fast_simulations="${VGO_FAST_SIMULATIONS:-200}"
+gumbel_candidates="${VGO_GUMBEL_CANDIDATES:-}"
+gumbel_flags=()
+anchor_search_flags=()
+if [ -n "$gumbel_candidates" ]; then
+  gumbel_flags=(--gumbel-candidates "$gumbel_candidates")
+  anchor_search_flags=(--search-options "gumbel=$gumbel_candidates")
+fi
 norms_per_block="${VGO_NORMS_PER_BLOCK:-1}"
 # Training only, and absent from the exported graph. Unlike the value label, it
 # varies within a game, so it can't be memorized by trajectory.
@@ -324,7 +331,7 @@ start_generator () {
     --provider tensorrt --fp16 true \
     --cache-directory "$root/artifacts/onnx-cache" \
     --seed $((70000 + first_game)) \
-    "${model_flag[@]}" \
+    "${model_flag[@]}" "${gumbel_flags[@]}" \
     >> "$output/generate.log" 2>&1 &
   local pid=$!
   record_event generator_started "label=$label" "pid=$pid" "model=$model"
@@ -617,7 +624,7 @@ print('\n'.join(random.Random(int(sys.argv[2])).sample(pool, count)))
         --max-plies "$anchor_max_plies" --threads 8 --maximum-batch 32 \
         --random-stop-after "$random_stop_after" --random-stop-probability "$random_stop_probability" \
         --coarse-pool 16 --widening-coefficient 4.0 --maximum-candidates 321 \
-        --seed $((500000 + update)) \
+        "${anchor_search_flags[@]}" --seed $((500000 + update)) \
         >> "$output/anchor.jsonl" 2>>"$output/anchor.log"
       # The arena intermittently aborts in teardown after writing its JSON, at 8
       # threads and at 16, so a non-zero exit here is not necessarily a bad

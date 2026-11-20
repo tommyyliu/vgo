@@ -431,6 +431,9 @@ pub(crate) fn assemble_result(
     SearchResult {
         action: best,
         children,
+        completed_q_policy: config
+            .gumbel
+            .and_then(|gumbel| root.completed_q_policy(gumbel)),
         stats,
         order,
     }

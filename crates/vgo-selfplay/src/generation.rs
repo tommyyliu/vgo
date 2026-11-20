@@ -38,6 +38,7 @@ pub struct GameSettings {
     pub leaf_batch: usize,
     pub maximum_candidates: usize,
     pub root_exploration_noise: f64,
+    pub gumbel: Option<GumbelConfig>,
     pub widening_coefficient: f64,
     pub seed: u64,
     pub radius: f64,
@@ -149,7 +150,7 @@ impl GameSettings {
     }
 }
 
-use vgo_search::{Action, SearchConfig, SearchResult};
+use vgo_search::{Action, GumbelConfig, SearchConfig, SearchResult};
 
 pub(crate) struct PolicyTarget {
     /// Normalized visit distribution over cells (the legacy target).
@@ -342,12 +343,15 @@ pub(crate) fn policy_target(result: &SearchResult, config: RasterConfig) -> Poli
         .iter()
         .map(|child| child.visits)
         .sum::<u32>();
-    for child in &result.children {
+    for (child_index, child) in result.children.iter().enumerate() {
         let index = match child.action {
             Action::Pass => config.pixels(),
             Action::Place(point) => action_pixel(point.x, point.y, config),
         };
-        policy[index] += child.visits as f32 / total as f32;
+        policy[index] += match &result.completed_q_policy {
+            Some(target) => target[child_index] as f32,
+            None => child.visits as f32 / total as f32,
+        };
         mask[index] = 1.0;
         visits[index] += child.visits as f32;
         if let Some(b) = child.beta {
@@ -602,6 +606,9 @@ fn ply_search_config(
     if !full || in_tail {
         config.root_exploration_noise = 0.0;
         config.temperature = 0.0;
+        if let Some(gumbel) = &mut config.gumbel {
+            gumbel.noise_scale = 0.0;
+        }
     }
     config
 }
@@ -677,7 +684,7 @@ pub fn generate_game_observed(
     // Policy targets, the recorded action index, and the replay policy vector all
     // live on the placement grid, which may be coarser than the render raster.
     let policy_config = RasterConfig::square(settings.policy_resolution);
-    let base_config = search_config(
+    let mut base_config = search_config(
         settings.simulations,
         settings.coarse_pool,
         settings.temperature,
@@ -687,6 +694,7 @@ pub fn generate_game_observed(
         settings.root_exploration_noise,
         settings.widening_coefficient,
     );
+    base_config.gumbel = settings.gumbel;
     let game_seed = settings.seed.wrapping_add(game_index);
     // Board size, komi and the ply cap are all per game once a run mixes sizes,
     // and the last two follow from the first. Derived by `GameSettings` so a
@@ -867,7 +875,7 @@ mod tests {
 
     #[test]
     fn tail_plies_play_cheaply_and_without_noise() {
-        let base = search_config(100, 16, 1.0, 30, 4, 321, 0.1, 6.0);
+        let mut base = search_config(100, 16, 1.0, 30, 4, 321, 0.1, 6.0);
         let settings = GameSettings {
             policy_resolution: 16,
             simulations: 100,
@@ -879,6 +887,7 @@ mod tests {
             leaf_batch: 4,
             maximum_candidates: 321,
             root_exploration_noise: 0.1,
+            gumbel: None,
             widening_coefficient: 6.0,
             seed: 1,
             radius: 1.0 / 18.0,
@@ -898,13 +907,22 @@ mod tests {
             random_stop: None,
             komi_schedule: None,
         };
+        base.gumbel = Some(GumbelConfig {
+            noise_scale: 1.0,
+            ..GumbelConfig::play()
+        });
         let normal = ply_search_config(&settings, base, true, false);
         assert_eq!(normal.simulations, 100);
         assert!(normal.root_exploration_noise > 0.0);
+        assert_eq!(normal.gumbel.unwrap().noise_scale, 1.0);
+        let fast = ply_search_config(&settings, base, false, false);
+        assert_eq!(fast.simulations, 20);
+        assert_eq!(fast.gumbel.unwrap().noise_scale, 0.0);
         let tail = ply_search_config(&settings, base, true, true);
         assert_eq!(tail.simulations, 40);
         assert_eq!(tail.root_exploration_noise, 0.0);
         assert_eq!(tail.temperature, 0.0);
+        assert_eq!(tail.gumbel.unwrap().noise_scale, 0.0);
         // The tail never raises a budget that was already cheaper.
         assert_eq!(
             ply_search_config(&settings, base, false, true).simulations,
@@ -984,6 +1002,7 @@ mod tests {
             leaf_batch: 4,
             maximum_candidates: 321,
             root_exploration_noise: 0.1,
+            gumbel: None,
             widening_coefficient: 6.0,
             seed: 1,
             radius: 1.0 / 18.0,

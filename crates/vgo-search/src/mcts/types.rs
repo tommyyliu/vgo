@@ -98,8 +98,8 @@ pub struct SearchConfig {
 ///
 /// Sequential Halving plans its phases for `SearchConfig::simulations`, so a
 /// search stopped early by a clock sees only the first phases. Nodes below the
-/// root keep PUCT. The root's visit counts are not a policy target under this
-/// rule, so generation must not use it yet.
+/// root keep PUCT. For training, use the completed-Q target from the search
+/// result.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GumbelConfig {
     /// Moves the root samples without replacement (m). The paper's 16.
@@ -273,6 +273,8 @@ pub struct ChildSummary {
 pub struct SearchResult {
     pub action: Action,
     pub children: Vec<ChildSummary>,
+    /// Gumbel's noise-free improved policy conditional on the returned children.
+    pub completed_q_policy: Option<Vec<f64>>,
     pub stats: SearchStats,
     /// Child indices in the order the caller should try them. Under deterministic
     /// selection this is visit-count order; under a positive temperature the head
@@ -297,6 +299,7 @@ impl SearchResult {
         Self {
             action,
             children,
+            completed_q_policy: None,
             stats,
             order,
         }

@@ -54,7 +54,11 @@ const fn policy_capacity(version: u32) -> usize {
 /// policy -- which is the normalised visit counts -- and narrowing the index
 /// and proposal counter.
 const fn cell_bytes(version: u32) -> usize {
-    if version >= 7 { 12 } else { 20 }
+    match version {
+        9.. => 16,
+        7.. => 12,
+        _ => 20,
+    }
 }
 
 fn read_u32(bytes: &[u8], at: usize) -> u32 {
@@ -133,8 +137,8 @@ fn main() {
     let blob = fs::read(&source).expect("read shard");
     let version = read_u32(&blob, 8);
     assert!(
-        (4..=8).contains(&version),
-        "expected replay version 4 through 7, found {version}"
+        (4..=9).contains(&version),
+        "expected replay version 4 through 9, found {version}"
     );
     let samples = read_u32(&blob, 12) as usize;
 

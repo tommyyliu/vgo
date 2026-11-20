@@ -28,7 +28,8 @@ REPLAY_MAGIC = b"VGORPLY1"
 # Older records synthesize unavailable fields so replay windows can span schema
 # versions. REPLAY_VERSION is the version the current generator writes.
 REPLAY_VERSION = 8
-REPLAY_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8)
+COMPLETED_Q_REPLAY_VERSION = 9
+REPLAY_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, COMPLETED_Q_REPLAY_VERSION)
 
 # v4 stores the position and a sparse policy instead of a rendered raster.
 # These capacities are the writer's, in crates/vgo-selfplay/src/replay_stream.rs,
@@ -173,6 +174,8 @@ class RasterDataset:
     # tensors above stay for callers that want a whole shard at once; the
     # replay window holds only this, which is 254x smaller.
     sparse: "SparsePolicy | None" = None
+    # Rows whose stored policy is completed-Q, conditional on their policy mask.
+    completed_q: torch.Tensor | None = None
     # Final-board ownership per sample, mover-relative, flattened to
     # policy_resolution**2. None for shards written before `final_stones`
     # existed, which the loss masks rather than treating as "nobody owns it".
@@ -616,6 +619,11 @@ def _v4_record_dtype(
                         ("visits", "<u4"),
                         ("beta", "<f4"),
                         ("proposal_counts", "<u2"),
+                        *(
+                            [("policy", "<f4")]
+                            if version == COMPLETED_Q_REPLAY_VERSION
+                            else []
+                        ),
                     ]
                     if version >= 7
                     else [
@@ -1075,7 +1083,8 @@ def load_dataset(
     visit_totals = visits.sum(axis=1, keepdims=True)
     if np.any(visit_totals <= 0.0):
         raise ValueError("every sample must contain at least one visit")
-    if not np.allclose(visits / visit_totals, policies, atol=1e-5):
+    completed_q = magic == REPLAY_MAGIC and version == COMPLETED_Q_REPLAY_VERSION
+    if not completed_q and not np.allclose(visits / visit_totals, policies, atol=1e-5):
         raise ValueError("policy targets must equal normalized visit counts")
     if np.any(beta[:, -1] != 0.0):
         raise ValueError("the deterministically enumerated pass action must have beta zero")
@@ -1125,10 +1134,11 @@ def load_dataset(
         height=height,
         width=width,
         sources=(str(path),),
+        completed_q=torch.ones(samples, dtype=torch.bool) if completed_q else None,
         packed_states=packed,
         ownerships=(
             None
-            if (own := shard_ownership(path, samples, int(round((policy_size - 1) ** 0.5))))
+            if (own := shard_ownership(path, plies, int(round((policy_size - 1) ** 0.5))))
             is None
             else torch.from_numpy(own)
         ),
@@ -1191,6 +1201,7 @@ def load_datasets(paths: Iterable[str | Path]) -> RasterDataset:
     # The sparse cells concatenate too, at 1/254 the size of the dense form.
     sparse_parts: list[SparsePolicy] = []
     ownership_parts: list[torch.Tensor] = []
+    completed_q = torch.zeros(total, dtype=torch.bool)
     offset = 0
     for path in paths:
         shard = load_dataset(path)
@@ -1204,6 +1215,8 @@ def load_datasets(paths: Iterable[str | Path]) -> RasterDataset:
         for field in _CONCATENATED_FIELDS:
             output[field][offset:stop].copy_(getattr(shard, field))
         sources.extend(shard.sources)
+        if shard.completed_q is not None:
+            completed_q[offset:stop].copy_(shard.completed_q)
         if shard.sparse is not None:
             sparse_parts.append(shard.sparse)
         if shard.ownerships is not None:
@@ -1217,7 +1230,10 @@ def load_datasets(paths: Iterable[str | Path]) -> RasterDataset:
         raise ValueError(f"expected {total} concatenated samples, wrote {offset}")
 
     sparse = None
-    if len(sparse_parts) == len(paths) and sparse_parts:
+    if (
+        len(sparse_parts) == len(paths)
+        and len({part.indices.shape[1] for part in sparse_parts}) == 1
+    ):
         sparse = SparsePolicy(
             indices=torch.cat([part.indices for part in sparse_parts]),
             policies=torch.cat([part.policies for part in sparse_parts]),
@@ -1242,6 +1258,7 @@ def load_datasets(paths: Iterable[str | Path]) -> RasterDataset:
         height=first_shape[1],
         width=first_shape[2],
         sources=tuple(sources),
+        completed_q=completed_q if completed_q.any() else None,
         sparse=sparse,
         ownerships=ownerships,
     )
@@ -1293,7 +1310,7 @@ def thin_tail(dataset: RasterDataset, path: Path, tail_keep: float) -> RasterDat
     return _select_rows(dataset, torch.from_numpy(keep), dataset.samples)
 
 
-def shard_ownership(path: Path, samples: int, resolution: int) -> "np.ndarray | None":
+def shard_ownership(path: Path, plies: np.ndarray, resolution: int) -> "np.ndarray | None":
     """Per-sample ownership targets for a shard, or None if it has no sidecar.
 
     One map is rendered per *game* and broadcast across that game's sample
@@ -1314,16 +1331,16 @@ def shard_ownership(path: Path, samples: int, resolution: int) -> "np.ndarray | 
     cells = resolution * resolution
     # Bytes: these are +1 and -1, and a float per cell of a 128 grid costs as much
     # as a third of a packed sample.
+    samples = len(plies)
     out = np.zeros((samples, cells), dtype=np.int8)
     for row in rows:
         stones = row.get("final_stones") or []
         start, count = int(row["first_sample"]), int(row["sample_count"])
         if not stones or count <= 0 or start + count > samples:
             continue
-        # Mover-relative, so the sign follows whose turn it is. Ply parity gives
-        # the mover: even plies are Black's.
-        plies = np.arange(count)
-        mover_is_black = (plies % 2) == 0
+        # Fast turns are omitted from replay. Use the recorded ply, since the
+        # index in the shard no longer gives the mover's color.
+        mover_is_black = plies[start : start + count] % 2 == 0
         out[start : start + count] = ownership_targets(
             [tuple(stone) for stone in stones], mover_is_black, resolution
         )

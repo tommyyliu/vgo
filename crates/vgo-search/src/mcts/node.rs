@@ -579,6 +579,29 @@ impl Node {
             .collect()
     }
 
+    /// Conditional softmax of the original policy logits plus completed Q.
+    /// The Gumbel draw shapes which moves enter the tree, not their target logits.
+    pub(super) fn completed_q_policy(&self, gumbel: GumbelConfig) -> Option<Vec<f64>> {
+        self.gumbel.as_ref()?;
+        let sigma = self.gumbel_sigma(gumbel);
+        let mut policy: Vec<_> = self
+            .children
+            .iter()
+            .zip(sigma)
+            .filter(|(child, _)| !child.refused)
+            .map(|(child, bonus)| child.policy_logit + bonus)
+            .collect();
+        let maximum = policy.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        for logit in &mut policy {
+            *logit = (*logit - maximum).exp();
+        }
+        let total: f64 = policy.iter().sum();
+        for probability in &mut policy {
+            *probability /= total;
+        }
+        Some(policy)
+    }
+
     /// The root child the next simulation should take under Sequential
     /// Halving, or `None` when this is not a Gumbel root or nothing it
     /// considers is still playable.

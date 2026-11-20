@@ -49,6 +49,8 @@ pub(crate) const REPLAY_MAGIC: [u8; 8] = *b"VGORPLY1";
 // board anyone might play would pad every mini shard to match, which is exactly
 // the argument v7 made.
 pub(crate) const REPLAY_VERSION: u32 = 8;
+// v9 appends an explicit completed-Q policy probability to each sparse cell.
+const COMPLETED_Q_REPLAY_VERSION: u32 = 9;
 
 /// Default stones a record holds, when nothing sizes it from the board.
 ///
@@ -139,10 +141,7 @@ pub struct PublishedReplay {
 /// record is written and remains compatible with the existing memory-mapped v3
 /// loader.
 pub struct ReplayStream {
-    /// Policy slots each record pads to, written into the header so readers do
-    /// not have to infer it from the version.
-    policy_capacity: usize,
-    stone_capacity: usize,
+    layout: ReplayLayout,
     final_path: PathBuf,
     temporary_path: PathBuf,
     writer: Option<BufWriter<HashingWriter>>,
@@ -160,6 +159,14 @@ pub struct ReplayStream {
     overshoot: bool,
 }
 
+/// Fixed per-shard capacities and target encoding.
+#[derive(Clone, Copy)]
+pub struct ReplayLayout {
+    pub policy_capacity: usize,
+    pub stone_capacity: usize,
+    pub completed_q: bool,
+}
+
 impl ReplayStream {
     pub fn create(
         path: &Path,
@@ -167,8 +174,7 @@ impl ReplayStream {
         raster: RasterConfig,
         policy_size: usize,
         examples_limit: usize,
-        policy_capacity: usize,
-        stone_capacity: usize,
+        layout: ReplayLayout,
     ) -> io::Result<Self> {
         let samples_u32 = u32::try_from(target_samples).map_err(|_| {
             io::Error::new(
@@ -212,20 +218,23 @@ impl ReplayStream {
         let mut writer = BufWriter::with_capacity(4 * 1024 * 1024, HashingWriter::new(file));
         writer.write_all(&REPLAY_MAGIC)?;
         for value in [
-            REPLAY_VERSION,
+            if layout.completed_q {
+                COMPLETED_Q_REPLAY_VERSION
+            } else {
+                REPLAY_VERSION
+            },
             samples_u32,
             channels_u32,
             height_u32,
             width_u32,
             policy_u32,
-            u32::try_from(policy_capacity).expect("policy capacity fits in u32"),
-            u32::try_from(stone_capacity).expect("stone capacity fits in u32"),
+            u32::try_from(layout.policy_capacity).expect("policy capacity fits in u32"),
+            u32::try_from(layout.stone_capacity).expect("stone capacity fits in u32"),
         ] {
             writer.write_all(&value.to_le_bytes())?;
         }
         Ok(Self {
-            policy_capacity,
-            stone_capacity,
+            layout,
             final_path: path.to_path_buf(),
             temporary_path,
             writer: Some(writer),
@@ -270,15 +279,12 @@ impl ReplayStream {
             }
             self.first_game_id.get_or_insert(sample.game);
             self.last_game_id = Some(sample.game);
-            let capacity = self.policy_capacity;
-            let stones = self.stone_capacity;
             write_sample(
                 self.writer
                     .as_mut()
                     .expect("writer exists until publication"),
                 &sample,
-                capacity,
-                stones,
+                self.layout,
             )?;
             self.samples_written += 1;
         }
@@ -367,7 +373,7 @@ impl ReplayStream {
     fn validate_sample(&self, sample: &LabeledSample) -> io::Result<()> {
         // A v4 record carries state, so there is no raster shape to check; what
         // must hold is that the position fits the record's fixed capacity.
-        let dimensions_match = sample.position.stones().len() <= self.stone_capacity;
+        let dimensions_match = sample.position.stones().len() <= self.layout.stone_capacity;
         let policies_match = [
             sample.policy.len(),
             sample.policy_mask.len(),
@@ -451,9 +457,10 @@ fn write_f32(writer: &mut impl Write, value: f32) -> io::Result<()> {
 fn write_sample(
     writer: &mut impl Write,
     sample: &LabeledSample,
-    capacity: usize,
-    stone_capacity: usize,
+    layout: ReplayLayout,
 ) -> io::Result<()> {
+    let capacity = layout.policy_capacity;
+    let stone_capacity = layout.stone_capacity;
     let position = &sample.position;
     let stones = position.stones();
     if stones.len() > stone_capacity {
@@ -499,6 +506,12 @@ fn write_sample(
     // -- cells proposed once and never visited -- and the loss is recorded
     // rather than silent, because a shard quietly losing its widest positions
     // would look exactly like a shard that never searched them.
+    if layout.completed_q && touched.len() > capacity {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "completed-Q policy exceeds replay capacity",
+        ));
+    }
     let mut dropped = 0_usize;
     let touched: Vec<usize> = if touched.len() > capacity {
         dropped = touched.len() - capacity;
@@ -532,16 +545,19 @@ fn write_sample(
     CELLS_DROPPED.fetch_add(dropped, std::sync::atomic::Ordering::Relaxed);
     writer.write_all(&(touched.len() as u32).to_le_bytes())?;
     for &index in &touched {
-        // v7 layout, 12 bytes. `policy` is not stored: it is exactly
-        // `visits / sum(visits)` and the reader derives it.
+        // The common v7/v8 fields remain available for search diagnostics.
         writer.write_all(&(index as u16).to_le_bytes())?;
         writer.write_all(&(sample.visits[index] as u32).to_le_bytes())?;
         write_f32(writer, sample.beta[index])?;
         let proposals = u16::try_from(sample.proposal_counts[index]).unwrap_or(u16::MAX);
         writer.write_all(&proposals.to_le_bytes())?;
+        if layout.completed_q {
+            write_f32(writer, sample.policy[index])?;
+        }
     }
+    let padding_bytes = V7_CELL_BYTES + if layout.completed_q { 4 } else { 0 };
     for _ in touched.len()..capacity {
-        writer.write_all(&[0u8; V7_CELL_BYTES])?;
+        writer.write_all(&[0u8; V7_CELL_BYTES + 4][..padding_bytes])?;
     }
 
     write_f32(writer, sample.value)?;
@@ -591,8 +607,8 @@ mod tests {
     use vgo_raster::RasterConfig;
 
     use super::{
-        LabeledSample, REPLAY_MAGIC, REPLAY_VERSION, ReplayStream, STONE_CAPACITY, V7_CELL_BYTES,
-        temporary_path,
+        LabeledSample, REPLAY_MAGIC, REPLAY_VERSION, ReplayLayout, ReplayStream, STONE_CAPACITY,
+        V7_CELL_BYTES, temporary_path,
     };
 
     /// Policy slots the test shards pad to. Arbitrary and small: the point is
@@ -649,8 +665,11 @@ mod tests {
             raster,
             policy_size,
             2,
-            TEST_CAPACITY,
-            STONE_CAPACITY,
+            ReplayLayout {
+                policy_capacity: TEST_CAPACITY,
+                stone_capacity: STONE_CAPACITY,
+                completed_q: false,
+            },
         )
         .expect("create replay");
 
@@ -706,8 +725,11 @@ mod tests {
             raster,
             policy_size,
             0,
-            TEST_CAPACITY,
-            STONE_CAPACITY,
+            ReplayLayout {
+                policy_capacity: TEST_CAPACITY,
+                stone_capacity: STONE_CAPACITY,
+                completed_q: false,
+            },
         )
         .expect("create replay");
         stream
@@ -730,8 +752,11 @@ mod tests {
             raster,
             policy_size,
             0,
-            TEST_CAPACITY,
-            STONE_CAPACITY,
+            ReplayLayout {
+                policy_capacity: TEST_CAPACITY,
+                stone_capacity: STONE_CAPACITY,
+                completed_q: false,
+            },
         ) {
             Ok(_) => panic!("published path cannot be overwritten"),
             Err(error) => error,
@@ -751,8 +776,11 @@ mod tests {
             raster,
             policy_size,
             0,
-            TEST_CAPACITY,
-            STONE_CAPACITY,
+            ReplayLayout {
+                policy_capacity: TEST_CAPACITY,
+                stone_capacity: STONE_CAPACITY,
+                completed_q: false,
+            },
         )
         .expect("create replay");
         stream.write_game(vec![sample(4, 0)]).expect("write replay");
