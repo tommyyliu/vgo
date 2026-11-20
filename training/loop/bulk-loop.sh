@@ -114,6 +114,8 @@ initial_checkpoint="${VGO_INITIAL_CHECKPOINT:-}"
 value_labels_per_game="${VGO_VALUE_LABELS_PER_GAME:-16}"
 value_weight="${VGO_VALUE_WEIGHT:-0.0625}"
 updates="${VGO_UPDATES:-200}"
+unlimited_updates=0
+[ "$updates" = unlimited ] && unlimited_updates=1
 actors="${VGO_ACTORS:-64}"
 inference_slots="${VGO_INFERENCE_SLOTS:-3}"
 # Move the running generator to each new model in place rather than starting a
@@ -434,7 +436,7 @@ process_label="$label"
 echo "[loop] generation $generation started (pid $generator, model ${model:-none})"
 
 baseline=$(count_samples)
-for ((update = first_update; update < first_update + updates; update++)); do
+for ((update = first_update; unlimited_updates || update < first_update + updates; update++)); do
   target=$(( baseline + step ))
   echo "[loop] update $update: waiting for $target samples (have $baseline)"
   while [ "$(count_samples)" -lt "$target" ]; do
