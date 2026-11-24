@@ -6,15 +6,19 @@ A release is flat: every file is uploaded under its own name, and a site fetches
 collects the files into `<out>/assets/`, checks their names, and writes what goes
 with them:
 
-  manifest.json   the version, names, sizes and sha256 of every asset, the model's
-                  I/O contract, and where the bundle and model came from
+  manifest.json   the version, names, roles, sizes and sha256 of every asset, the
+                  model's I/O contract, and where the bundle and model came from
   SHA256SUMS      the same hashes, for `sha256sum -c`
   NOTES.md        the release description, to paste into GitHub
 
-The bundle and the model must carry their own hash in their names
-(`vgo-bot-<sha8>.js`, `model-<sha8>.onnx`), so a site that caches them forever
-never serves a stale file under a reused name. A release is never changed after
-it is published: a new bot is a new tag.
+A site pins a release by the sha256 of its manifest.json, which this script
+prints: the manifest lists every file's hash, so that one pin vouches for the
+whole release, and the site finds each file by its `role` rather than its name.
+That pin is also why a release is never changed after it is published: a site
+caches a release's files forever under its tag, so a new bot is a new tag. The
+bundle and the model still carry their own hash in their names
+(`vgo-bot-<sha8>.js`, `model-<sha8>.onnx`), so a file says which build it is
+wherever it ends up.
 
 The tag is a version, `bot-v<major>.<minor>`. A major release needs the site to
 change code to use it: the bundle's API, the model's inputs or outputs (raster
@@ -111,7 +115,8 @@ def main() -> None:
         "model": model_info,
         "files": entries,
     }
-    (a.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    manifest_path = a.out / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     (a.out / "SHA256SUMS").write_text("".join(f"{e['sha256']}  {e['name']}\n" for e in entries))
 
     rows = "\n".join(f"| `{e['name']}` | {e['role']} | {e['size']:,} | `{e['sha256'][:16]}…` |" for e in entries)
@@ -130,6 +135,7 @@ def main() -> None:
         "`manifest.json` has the full hashes and the model's inputs and outputs; `SHA256SUMS` checks a download with `sha256sum -c`.\n"
     )
     print(f"packaged {a.tag} ({title}) in {a.out}: upload everything in assets/ plus manifest.json and SHA256SUMS; NOTES.md is the description")
+    print(f"manifest.json sha256 {sha256(manifest_path)}: a site pins the release by this")
 
 
 if __name__ == "__main__":

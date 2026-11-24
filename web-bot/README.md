@@ -82,9 +82,10 @@ slower fallback. `serve.js` sets both, for development.
 ## Releases
 
 A bot ships as a GitHub release of this repo, not as files committed to a site's
-repository. The website (`voronoi_go`) names a release and each file's sha256 in
-`client/bot-assets.json`, and fetches the files at build time from
-`https://github.com/tommyyliu/vgo/releases/download/<tag>/<name>`.
+repository. The website (`voronoi_go`) names a release's tag and the sha256 of its
+`manifest.json` in `client/bot-assets.json`, and fetches the files at build time
+from `https://github.com/tommyyliu/vgo/releases/download/<tag>/<name>`, checking
+the manifest against that pin and each file against the manifest.
 
 - **The tag is a version:** `bot-v<major>.<minor>`. A major release needs the site
   to change code to use it: the bundle's API, the model's inputs or outputs
@@ -94,13 +95,16 @@ repository. The website (`voronoi_go`) names a release and each file's sha256 in
 - **A release is flat and never changes.** The bundle (`vgo-bot-<sha8>.js`), the
   model (`model-<sha8>.onnx`) and onnxruntime-web's three files are uploaded under
   their own names, with `manifest.json` (version, raster kind, every file's
-  hash) and `SHA256SUMS`. A new bot is a new tag. The hashes in the file names
-  are what let a site cache the files forever.
+  role and hash) and `SHA256SUMS`. A new bot is a new tag. A site pins the
+  manifest's hash and caches the files forever under the tag, so a re-uploaded
+  file would fail its build rather than ship; a site finds files by `role`
+  (`bundle`, `model`, `onnxruntime`), not by name.
 - **`scripts/package-bot-release.py` builds one.** It checks the names against
   the files' hashes, checks the model's export manifest describes the same
   model, and writes the manifest, the checksums and the release description into
-  `artifacts/bot-release-v<version>/`. Upload what it lists through GitHub's release
-  page or `gh release create`.
+  `artifacts/bot-release-v<version>/`, and prints the manifest's sha256 for the
+  site to pin. Upload what it lists through GitHub's release page or
+  `gh release create`.
 - `releases/` keeps each published release's `manifest.json`, so the record
   survives in git.
 
