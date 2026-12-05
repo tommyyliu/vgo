@@ -10,9 +10,13 @@
 #   ./scripts/play.sh                                   # newest model of any run
 #   ./scripts/play.sh path/to/model.onnx                # a specific model
 #   ./scripts/play.sh --simulations 4096 path/to.onnx   # stronger, slower
+#   ./scripts/play.sh --search-options gumbel=32 path/to.onnx
+#                                    # Gumbel root, as the gumbel-rl run trained
 #
-# --simulations, --address and --coarse-pool may also be set as SIMULATIONS,
-# ADDRESS and COARSE_POOL in the environment.
+# --simulations, --address, --coarse-pool and --search-options may also be set
+# as SIMULATIONS, ADDRESS, COARSE_POOL and SEARCH_OPTIONS in the environment.
+# Search options take the arena's string (see vgo-arena --help); empty, the
+# default, is the plain search.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,6 +27,7 @@ while (( $# > 0 )); do
     --simulations) SIMULATIONS="${2:?--simulations needs a number}"; shift 2 ;;
     --address) ADDRESS="${2:?--address needs host:port}"; shift 2 ;;
     --coarse-pool) COARSE_POOL="${2:?--coarse-pool needs a number}"; shift 2 ;;
+    --search-options) SEARCH_OPTIONS="${2?--search-options needs a value}"; shift 2 ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
     -*) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
     *)
@@ -104,6 +109,7 @@ fi
 echo "model:       ${model#"$root/"}"
 echo "raster:      ${resolution}x${resolution} ${raster_kind}  policy ${policy_resolution}x${policy_resolution}  coarse-pool ${COARSE_POOL:-$coarse_pool}"
 echo "simulations: ${SIMULATIONS:-1600}  widening ${WIDENING_COEFFICIENT:-6.0} cap ${MAXIMUM_CANDIDATES:-321}"
+echo "search:      ${SEARCH_OPTIONS:-plain}"
 echo "first start builds a TensorRT engine for this model and takes ~30s."
 echo
 
@@ -114,6 +120,7 @@ exec "$root/target/release/vgo-serve-move" \
   --leaf-batch 4 \
   --widening-coefficient "${WIDENING_COEFFICIENT:-6.0}" \
   --maximum-candidates "${MAXIMUM_CANDIDATES:-321}" \
+  --search-options "${SEARCH_OPTIONS:-}" \
   --resolution "$resolution" \
   --policy-resolution "$policy_resolution" \
   --raster-kind "$raster_kind" \

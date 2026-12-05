@@ -102,6 +102,15 @@ struct Arguments {
     /// `widening_coefficient * sqrt(simulations)` or the coefficient is inert.
     #[arg(long, default_value_t = 321)]
     maximum_candidates: usize,
+    /// Root search options, the same comma-separated string `vgo-arena` takes:
+    /// `gumbel=M`, `fpu=R`, `top=K`, `prior-ties`, and the `gumbel-*` tuning
+    /// keys. See `SearchConfig::apply_options`. Empty is the plain search.
+    ///
+    /// Models from the gumbel-rl run trained and were rated under `gumbel=32`.
+    /// Play here uses `GumbelConfig::play`, which draws no noise, so a move is
+    /// still the search's best rather than a sample.
+    #[arg(long, default_value = "")]
+    search_options: String,
     #[arg(long, default_value = "tensorrt")]
     provider: OnnxProvider,
     #[arg(long, default_value_t = true, action = ArgAction::Set)]
@@ -330,6 +339,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if arguments.coarse_pool > arguments.policy_resolution {
         return Err("--coarse-pool must not exceed --policy-resolution".into());
     }
+    // Checked before the model loads, so a typo fails at once rather than
+    // after a TensorRT build.
+    SearchConfig::canary(1)
+        .apply_options(&arguments.search_options)
+        .map_err(|error| format!("--search-options: {error}"))?;
 
     let service = OnnxBatchService::load(&OnnxServiceConfig {
         policy: Some(RasterConfig::square(arguments.policy_resolution)),
@@ -350,6 +364,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     let mut config = SearchConfig::canary(arguments.simulations);
+    config
+        .apply_options(&arguments.search_options)
+        .map_err(|error| format!("--search-options: {error}"))?;
     config.coarse_pool = arguments.coarse_pool;
     config.leaf_batch = arguments.leaf_batch.max(1);
     config.widening_coefficient = arguments.widening_coefficient;
@@ -366,9 +383,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = TcpListener::bind(&arguments.address)?;
     println!(
-        "vgo-serve-move listening on http://{} ({} simulations, model {})",
+        "vgo-serve-move listening on http://{} ({} simulations, {} search, model {})",
         arguments.address,
         arguments.simulations,
+        if arguments.search_options.is_empty() {
+            "plain"
+        } else {
+            arguments.search_options.as_str()
+        },
         arguments.model.display()
     );
     println!("POST /move with {{radius, toMove, stones:[{{x,y,c}}], komi?}}");
