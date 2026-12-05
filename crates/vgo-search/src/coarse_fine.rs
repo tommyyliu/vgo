@@ -440,6 +440,43 @@ impl FineGrid {
         (row, col)
     }
 
+    /// The `count` legal cells with the highest `logit + noise()`, best first,
+    /// as (placement, logit, logit + noise). Ties go to the lower cell index.
+    ///
+    /// `noise` is called once per legal cell in row-major order, so a seeded
+    /// stream gives the same ranking every time. Pass `|| 0.0` to rank by logit
+    /// alone. Gumbel noise here is Gumbel-top-k: sampling without replacement
+    /// from the softmax over the legal cells.
+    pub(crate) fn top_cells(
+        &self,
+        count: usize,
+        mut noise: impl FnMut() -> f64,
+    ) -> Vec<(Point, f64, f64)> {
+        let mut scored = (0..self.width * self.height)
+            .filter(|&index| self.legal_at(index))
+            .map(|index| (f64::from(self.logits[index]) + noise(), index))
+            .collect::<Vec<_>>();
+        let order = |left: &(f64, usize), right: &(f64, usize)| {
+            right
+                .0
+                .total_cmp(&left.0)
+                .then_with(|| left.1.cmp(&right.1))
+        };
+        if count < scored.len() {
+            scored.select_nth_unstable_by(count, order);
+            scored.truncate(count);
+        }
+        scored.sort_unstable_by(order);
+        scored
+            .into_iter()
+            .map(|(score, index)| {
+                let (row, col) = (index / self.width, index % self.width);
+                let logit = f64::from(self.logits[index]);
+                (self.placement_at(row, col), logit, score)
+            })
+            .collect()
+    }
+
     fn coarse_dims(&self) -> (usize, usize) {
         // ceil division so partial edge cells are covered.
         (

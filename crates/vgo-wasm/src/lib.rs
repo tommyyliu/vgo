@@ -246,6 +246,26 @@ impl Game {
         coarse_pool: usize,
         leaf_batch: usize,
     ) -> Result<Search, JsValue> {
+        self.search_with_options(simulations, seed, policy_size, coarse_pool, leaf_batch, "")
+    }
+
+    /// [`Self::search`] with the root rules for small budgets, as the arena's
+    /// `--search-options` takes them: `gumbel=16` for a Gumbel root, `top=K`,
+    /// `prior-ties`, `fpu=R`. See `SearchConfig::apply_options`. An empty
+    /// string is exactly `search`.
+    ///
+    /// A Gumbel root plans Sequential Halving for `simulations`, so a caller
+    /// that stops on a clock should pass about the number it expects to reach.
+    #[wasm_bindgen(js_name = searchWithOptions)]
+    pub fn search_with_options(
+        &self,
+        simulations: u32,
+        seed: u64,
+        policy_size: usize,
+        coarse_pool: usize,
+        leaf_batch: usize,
+        options: &str,
+    ) -> Result<Search, JsValue> {
         if self.position.phase() != Phase::Playing {
             return Err(JsValue::from_str("cannot search a finished position"));
         }
@@ -281,6 +301,9 @@ impl Game {
         // there. 321 is what generation and the arenas that measured the gain
         // use, and it clears 4.0 out to 6400 simulations.
         config.maximum_candidates = 321;
+        config
+            .apply_options(options)
+            .map_err(|error| JsValue::from_str(&error))?;
         Ok(Search {
             inner: SteppedSearch::new(self.position.clone(), config, seed, self.ply),
             outstanding: 0,

@@ -309,20 +309,27 @@ def prepare_policy_supervision(
         raise ValueError("policy preparation requires a CPU dataset")
     for start in range(0, dataset.samples, batch_size):
         stop = min(start + batch_size, dataset.samples)
-        explored_masks = dataset.policy_masks[start:stop]
+        # The Gumbel target is already a distribution on its sampled moves.
+        # Its loss must normalize predictions over that same support.
+        rows: slice | torch.Tensor = slice(None)
+        if dataset.completed_q is not None:
+            rows = ~dataset.completed_q[start:stop]
+            if not rows.any():
+                continue
+        explored_masks = dataset.policy_masks[start:stop][rows]
         targets = importance_corrected_policy_targets(
-            dataset.visits[start:stop],
-            dataset.betas[start:stop],
-            dataset.proposal_counts[start:stop],
+            dataset.visits[start:stop][rows],
+            dataset.betas[start:stop][rows],
+            dataset.proposal_counts[start:stop][rows],
             explored_masks,
             validate=validate_targets,
         )
-        legal_masks = full_legal_policy_masks(
-            dataset.states[start:stop],
-            explored_masks,
+        states = (
+            dataset.states if dataset.packed_states is not None else dataset.states[start:stop][rows]
         )
-        dataset.policies[start:stop].copy_(targets)
-        dataset.policy_masks[start:stop].copy_(legal_masks)
+        legal_masks = full_legal_policy_masks(states, explored_masks)
+        dataset.policies[start:stop][rows] = targets
+        dataset.policy_masks[start:stop][rows] = legal_masks
         del targets, legal_masks
     return PreparedRasterDataset(
         states=dataset.states,

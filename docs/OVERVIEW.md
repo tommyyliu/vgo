@@ -124,6 +124,11 @@ signal. See [`POLICY_REDESIGN.md`](history/POLICY_REDESIGN.md).
 The widening coefficient matters more than any model-side lever: raising it
 from 2 was worth about +240 Elo. The loop generates at 6.0 and rates at 4.0.
 
+For play, a **Gumbel root** (`--search-options gumbel=16`, `searchWithOptions` in
+the browser) replaces PUCT at the root. Plain search at 8 simulations loses to its own
+raw policy; Gumbel beats plain at equal simulations on 1/38 at every budget measured,
+8 to 800, and on 1/18 up to 32. See FINDINGS.
+
 ## 6. The model
 
 DDRNet-inspired dual-resolution convolutional net in

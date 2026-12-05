@@ -419,5 +419,26 @@
     "why": "Arena prototype scored 24-24 and 23-25, and inherited only 9-12 visits per hit.",
     "test": "No next step unless search budgets rise a lot.",
     "revisit": "Only if search budgets rise a lot."
+  },
+  {
+    "id": "low-budget-search",
+    "kind": "task",
+    "status": "Done",
+    "bucket": "Measurement",
+    "effort": "M",
+    "title": "Make small searches stop losing to their own policy",
+    "why": "The bot plays badly at few simulations. In plain PUCT an untried move is worth an even game, the root draws four candidates with replacement at its first simulation, and visit ties break by a single evaluation.",
+    "test": "Three root options off by default (fpu=R, top=K with prior-ties, gumbel=M), each against plain search with the same network at equal simulations, 100 games per board, then the main claims on a second network.",
+    "result": "Gumbel wins: against plain at equal simulations 79%/100% (1/18 / 1/38) at 8, 73%/98% at 32, 52%/94% at 200, 46%/76% at 800 (32 moves); second network 83%/95% at 8, 52%/96% at 200. Plain at 8 lost to its own raw policy 57%/94%. Top 4 + prior ties recovers most but loses to Gumbel 63%/73% at 32. First-play reduction does nothing. Finer sampling makes plain worse, so the sampler is not the cause. The browser takes it as searchWithOptions(..., 'gumbel=16'). artifacts/low-budget-2026-11-19/REPORT.md"
+  },
+  {
+    "id": "gumbel-generation",
+    "kind": "idea",
+    "status": "Next",
+    "bucket": "Generate",
+    "effort": "M",
+    "title": "Gumbel root in self-play, with its improved-policy target",
+    "why": "On 1/38 a Gumbel root beat plain PUCT by about +200 Elo at 800 simulations, close to generation's 1000, with the same network. Its root visits are not a target: Gumbel AlphaZero trains on softmax(logits + sigma(completed q)) instead, which also improves on visit counts at small budgets.",
+    "test": "Write the completed-Q target into records beside the visit target, generate with gumbel noise 1 and that target, and compare against the current recipe at matched compute on both boards. Check rating rounds too: they play plain search, which on 1/38 is far below what the network can do."
   }
 ]

@@ -12,7 +12,7 @@ use crate::{EvaluationError, Evaluator, NaiveEvaluator};
 pub(crate) use node::Node;
 use node::select_playable_child;
 use ordering::{preferred_child_indices, sampled_child_indices};
-pub use types::{ChildSummary, SearchConfig, SearchResult, SearchStats};
+pub use types::{ChildSummary, GumbelConfig, SearchConfig, SearchResult, SearchStats};
 
 /// Run the simulation budget in rounds of up to `config.leaf_batch` descents,
 /// evaluating each round's unique leaves as one batch.
@@ -388,7 +388,24 @@ pub(crate) fn assemble_result(
         })
         .collect::<Vec<_>>();
     let sampling = config.temperature > 0.0 && ply < config.temperature_plies;
-    let order = if sampling {
+    let gumbel_order = config.gumbel.and_then(|gumbel| root.gumbel_order(gumbel));
+    let order = if let Some(tree_order) = gumbel_order {
+        // Gumbel's own choice replaces both visit order and temperature: the
+        // noise in its draw is already its sampling. `children` skips refused
+        // children, so map tree indices onto it.
+        let mut position_in_result = vec![usize::MAX; root.children.len()];
+        let mut next = 0;
+        for (index, child) in root.children.iter().enumerate() {
+            if !child.refused {
+                position_in_result[index] = next;
+                next += 1;
+            }
+        }
+        tree_order
+            .into_iter()
+            .map(|index| position_in_result[index])
+            .collect()
+    } else if sampling {
         // Seed from the match, the position, and the ply so the draw is
         // reproducible for a given (match, position, ply) yet differs from the
         // candidate-sampling stream at the same node.
@@ -397,9 +414,15 @@ pub(crate) fn assemble_result(
                 ^ crate::candidates::position_hash(position)
                 ^ u64::from(ply).wrapping_mul(0x9e37_79b9_7f4a_7c15),
         );
-        sampled_child_indices(&children, position.to_move(), config.temperature, seed)
+        sampled_child_indices(
+            &children,
+            position.to_move(),
+            config.temperature,
+            seed,
+            config.prior_tie_break,
+        )
     } else {
-        preferred_child_indices(&children, position.to_move())
+        preferred_child_indices(&children, position.to_move(), config.prior_tie_break)
     };
     let best = order
         .first()
@@ -408,10 +431,15 @@ pub(crate) fn assemble_result(
     SearchResult {
         action: best,
         children,
+        completed_q_policy: config
+            .gumbel
+            .and_then(|gumbel| root.completed_q_policy(gumbel)),
         stats,
         order,
     }
 }
 
+#[cfg(test)]
+mod low_budget_tests;
 #[cfg(test)]
 mod tests;

@@ -168,6 +168,14 @@ impl ReusableSearch {
                 "tree reuse requires zero root exploration noise",
             ));
         }
+        // A reused root keeps the moves and visits PUCT gave it as a child,
+        // which are neither Gumbel's draw nor its halving schedule.
+        if config.gumbel.is_some() {
+            self.clear();
+            return Err(EvaluationError::new(
+                "tree reuse does not support a Gumbel root",
+            ));
+        }
         let started = std::time::Instant::now();
         // Charge intervening reroot/drop/accounting work to this seat's next
         // advisory budget, so it is not free work in an equal-time arena.
@@ -773,11 +781,31 @@ mod tests {
         let radius = 0.055_714_285_714_285_716;
         for stones in [0usize, 1, 6, 20] {
             for &leaf_batch in &[1usize, 4, 8] {
-                for seed in [1u64, 7, 12345] {
+                // The low-budget options only from leaf batch 4: there both
+                // sides descend with `descend`, while at 1 `search_at_ply` takes
+                // the sequential `simulate`, which leaves a new leaf on zero
+                // visits where `back_up` gives it one. The naive evaluator's
+                // constant value hides that difference; a Gumbel root with noise
+                // reaches terminal values and shows it.
+                let options: &[&str] = if leaf_batch == 1 {
+                    &[""]
+                } else {
+                    &[
+                        "",
+                        "gumbel=8",
+                        "gumbel=16,gumbel-noise=1",
+                        "fpu=0.2,prior-ties,top=2",
+                    ]
+                };
+                for (seed, options) in [1u64, 7, 12345]
+                    .into_iter()
+                    .flat_map(|seed| options.iter().map(move |&options| (seed, options)))
+                {
                     let position = fixture(stones, radius);
                     let mut config = crate::SearchConfig::canary(48);
                     config.leaf_batch = leaf_batch;
                     config.temperature = 0.0;
+                    config.apply_options(options).unwrap();
 
                     let batched = search_at_ply(&position, config, seed, &NaiveEvaluator, 3)
                         .expect("batched search");
@@ -785,7 +813,9 @@ mod tests {
                     drive(&mut stepped, &NaiveEvaluator).expect("stepped search");
                     let stepped = stepped.finish().expect("stepped result");
 
-                    let context = format!("{stones} stones, leaf_batch {leaf_batch}, seed {seed}");
+                    let context = format!(
+                        "{stones} stones, leaf_batch {leaf_batch}, seed {seed}, {options:?}"
+                    );
                     assert!(
                         same_action(batched.action, stepped.action),
                         "chosen action differs at {context}"

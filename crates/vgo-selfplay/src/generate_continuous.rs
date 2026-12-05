@@ -60,6 +60,7 @@
 use std::cell::RefCell;
 use std::fs;
 use std::io::{self, BufWriter, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -76,12 +77,14 @@ use vgo_inference::{
     BatchedEvaluatorPool, BrokerConfig, OnnxBatchService, OnnxProvider, OnnxServiceConfig,
 };
 use vgo_raster::{RasterConfig, RasterKind};
-use vgo_search::{Evaluation, EvaluationError, Evaluator, NaiveEvaluator};
+use vgo_search::{Evaluation, EvaluationError, Evaluator, GumbelConfig, NaiveEvaluator};
 use vgo_selfplay::generation::{
     GameRecord, GameSamples, GameSettings, KOMI_AREA_COEFFICIENT, generate_game_observed,
     parse_board_mix, replay_capacity_for,
 };
-use vgo_selfplay::replay_stream::{PublishedReplay, ReplayStream, stone_capacity_for_radius};
+use vgo_selfplay::replay_stream::{
+    PublishedReplay, ReplayLayout, ReplayStream, stone_capacity_for_radius,
+};
 use vgo_selfplay::tail::{TailSchedule, TailSettings};
 use vgo_selfplay::telemetry::GenerationTelemetry;
 
@@ -196,6 +199,9 @@ struct Config {
     widening_coefficient: f64,
     #[arg(long, default_value_t = 0.0)]
     root_exploration_noise: f64,
+    /// Sample this many root moves by Gumbel-top-k and train on their completed-Q policy.
+    #[arg(long)]
+    gumbel_candidates: Option<NonZeroUsize>,
     #[arg(long, default_value_t = 1.0)]
     temperature: f64,
     #[arg(long, default_value_t = 30)]
@@ -266,6 +272,11 @@ impl Config {
     /// ignores its mix plays every game on the fallback board with nothing else
     /// looking wrong.
     fn game_settings(&self) -> Result<GameSettings, String> {
+        if self.gumbel_candidates.is_some_and(|count| {
+            count.get() > self.policy_resolution.saturating_pow(2).saturating_add(1)
+        }) {
+            return Err("--gumbel-candidates exceeds the policy grid plus pass".to_owned());
+        }
         let schedule = self
             .tail_schedule
             .as_ref()
@@ -294,6 +305,11 @@ impl Config {
             leaf_batch: self.leaf_batch,
             maximum_candidates: self.maximum_candidates,
             root_exploration_noise: self.root_exploration_noise,
+            gumbel: self.gumbel_candidates.map(|count| GumbelConfig {
+                considered: count.get(),
+                noise_scale: 1.0,
+                ..GumbelConfig::play()
+            }),
             widening_coefficient: self.widening_coefficient,
             seed: self.seed,
             radius: self.radius,
@@ -339,8 +355,7 @@ struct GameWriter {
     root: PathBuf,
     raster: RasterConfig,
     policy_size: usize,
-    replay_capacity: usize,
-    stone_capacity: usize,
+    replay_layout: ReplayLayout,
     simulations: u32,
     model_sha256: Option<String>,
 }
@@ -363,12 +378,18 @@ impl GameWriter {
             .iter()
             .map(|band| 1.0 / band.high_units)
             .fold(settings.radius, f64::min);
+        let candidate_count = settings
+            .gumbel
+            .map_or(config.maximum_candidates, |gumbel| gumbel.considered);
         Self {
             root,
             raster,
             policy_size,
-            replay_capacity: replay_capacity_for(config.maximum_candidates, policy_size),
-            stone_capacity: stone_capacity_for_radius(smallest_radius),
+            replay_layout: ReplayLayout {
+                policy_capacity: replay_capacity_for(candidate_count, policy_size),
+                stone_capacity: stone_capacity_for_radius(smallest_radius),
+                completed_q: settings.gumbel.is_some(),
+            },
             simulations: config.simulations,
             model_sha256,
         }
@@ -410,8 +431,7 @@ impl GameWriter {
             self.raster,
             self.policy_size,
             0,
-            self.replay_capacity,
-            self.stone_capacity,
+            self.replay_layout,
         )?;
         stream.write_game(samples)?;
         let published = stream.publish()?;

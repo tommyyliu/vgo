@@ -51,6 +51,8 @@ from .supervision import (
 
 POLICY_TARGET = "progressive_empirical_importance_v1"
 POLICY_DENOMINATOR = "full_legal_raster_v1"
+GUMBEL_POLICY_TARGET = "gumbel_completed_q_v1"
+GUMBEL_POLICY_DENOMINATOR = "sampled_root_v1"
 PREPARATION_VERSION = "importance-full-legal-v1"
 PROTOCOL_SCHEMA = "vgo.learner.protocol.v1"
 # Share of the loss carried by the batch-normalized heads, following KataGo.
@@ -255,6 +257,7 @@ class PreparedReplayShard:
     split_hashes: torch.Tensor
     corrected_samples: int
     signature: _FileSignature
+    completed_q_samples: int = 0
 
     @property
     def samples(self) -> int:
@@ -519,6 +522,9 @@ class ReplayCache:
             split_hashes=split_hashes,
             corrected_samples=corrected_samples,
             signature=signature,
+            completed_q_samples=(
+                int(raw.completed_q.sum()) if raw.completed_q is not None else 0
+            ),
         )
         self._entries[resolved] = entry
         if spill_path is not None:
@@ -2018,6 +2024,13 @@ class PersistentLearner:
 
         output = request.output.resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
+        completed_q_samples = sum(shard.completed_q_samples for shard in window.shards)
+        if completed_q_samples == 0:
+            policy_target, policy_denominator = POLICY_TARGET, POLICY_DENOMINATOR
+        elif any(shard.completed_q_samples < shard.samples for shard in window.shards):
+            policy_target, policy_denominator = "mixed", "per_sample"
+        else:
+            policy_target, policy_denominator = GUMBEL_POLICY_TARGET, GUMBEL_POLICY_DENOMINATOR
         checkpoint = {
             "schema": "vgo.raster-policy-value.v1",
             **self._model_metadata,
@@ -2026,8 +2039,8 @@ class PersistentLearner:
             "parent_checkpoint": parent_checkpoint,
             "parent_checkpoint_sha256": parent_checkpoint_digest,
             "replay_sources": list(window.sources),
-            "policy_target": POLICY_TARGET,
-            "policy_denominator": POLICY_DENOMINATOR,
+            "policy_target": policy_target,
+            "policy_denominator": policy_denominator,
         }
         _atomic_torch_save(checkpoint, output)
 
@@ -2075,8 +2088,9 @@ class PersistentLearner:
             "replay_spill_hits": self.replay_cache.spill_hits - spill_hits_before,
             "window_seconds": window_seconds,
             "value_weight": config.value_weight,
-            "policy_target": POLICY_TARGET,
-            "policy_denominator": POLICY_DENOMINATOR,
+            "policy_target": policy_target,
+            "policy_denominator": policy_denominator,
+            "completed_q_samples": completed_q_samples,
             "importance_corrected_samples": corrected_samples,
             "uncorrected_samples": window.samples - corrected_samples,
             # The published weights are the final epoch's. best_* are kept as

@@ -74,7 +74,7 @@ fn temperature_sampling_follows_visit_counts() {
     let mut first_is_top = 0_u32;
     let trials = 400_u32;
     for seed in 0..u64::from(trials) {
-        let order = sampled_child_indices(&children, Color::Black, 1.0, seed);
+        let order = sampled_child_indices(&children, Color::Black, 1.0, seed, false);
         assert_eq!(order.len(), 2, "every visited child must be ordered");
         if order[0] == 0 {
             first_is_top += 1;
@@ -94,7 +94,7 @@ fn low_temperature_concentrates_without_overflow() {
     let children = vec![child(place(0.1), 5_000), child(place(0.2), 2_500)];
     let mut leader = 0;
     for seed in 0..200 {
-        let order = sampled_child_indices(&children, Color::Black, 0.1, seed);
+        let order = sampled_child_indices(&children, Color::Black, 0.1, seed, false);
         assert_eq!(order.len(), 2);
         if order[0] == 0 {
             leader += 1;
@@ -113,7 +113,7 @@ fn unvisited_children_sort_last() {
         child(place(0.3), 3),
     ];
     for seed in 0..50 {
-        let order = sampled_child_indices(&children, Color::Black, 1.0, seed);
+        let order = sampled_child_indices(&children, Color::Black, 1.0, seed, false);
         assert_eq!(order.len(), 3);
         assert_eq!(order[2], 0, "the zero-visit child must be last");
     }
@@ -127,8 +127,8 @@ fn sampling_is_reproducible_for_a_seed() {
         child(place(0.2), 30),
         child(place(0.3), 20),
     ];
-    let first = sampled_child_indices(&children, Color::Black, 1.0, 12_345);
-    let again = sampled_child_indices(&children, Color::Black, 1.0, 12_345);
+    let first = sampled_child_indices(&children, Color::Black, 1.0, 12_345, false);
+    let again = sampled_child_indices(&children, Color::Black, 1.0, 12_345, false);
     assert_eq!(first, again);
 }
 
@@ -691,11 +691,11 @@ fn equal_visits_break_toward_the_movers_value() {
         },
     ];
     assert_eq!(
-        preferred_child_indices(&summaries, Color::Black),
+        preferred_child_indices(&summaries, Color::Black, false),
         vec![1, 0]
     );
     assert_eq!(
-        preferred_child_indices(&summaries, Color::White),
+        preferred_child_indices(&summaries, Color::White, false),
         vec![0, 1]
     );
 }
@@ -713,7 +713,7 @@ fn more_visits_outrank_value() {
         },
     ];
     assert_eq!(
-        preferred_child_indices(&summaries, Color::Black),
+        preferred_child_indices(&summaries, Color::Black, false),
         vec![1, 0]
     );
 }
@@ -795,10 +795,14 @@ fn an_official_search_never_plays_a_refused_move() {
         // made an earlier version of this, that removed refused children
         // instead of marking them, walk off the end of a shortened vector
         // in production while every test here passed at leaf batch 1.
-        for leaf_batch in [1usize, 4, 8] {
+        for (leaf_batch, options) in [1usize, 4, 8]
+            .into_iter()
+            .flat_map(|batch| ["", "gumbel=16", "fpu=0.2,prior-ties"].map(|o| (batch, o)))
+        {
             let mut config = SearchConfig::canary(64);
             config.temperature = 0.0;
             config.leaf_batch = leaf_batch;
+            config.apply_options(options).unwrap();
             let result = crate::search_at_ply(&position, config, seed, &crate::NaiveEvaluator, 0)
                 .expect("search");
 
