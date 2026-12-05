@@ -23,6 +23,7 @@ What the project has learned, and how results get decided. Dated detail is in
 | Result | Evidence |
 |---|---|
 | A Gumbel root (`gumbel=16`) plays far better than plain PUCT at small budgets, and on the big board at every budget measured (2026-11-19) | Same network both seats, 100 games per cell, Gumbel's score against plain at equal simulations. 1/38: 100% at 8, 98% at 32, 94% at 200, 76% at 800 (with 32 moves). 1/18: 79% at 8, 73% at 32, then 52% at 200 and 46% at 800. Repeated on a second network (update 170): 83% and 95% at 8, 52% and 96% at 200. Plain search at 8 lost to its own raw policy, 57% and 94%. It costs 1-3% more time per move. An option in the arena and the browser (`searchWithOptions`), not yet a default anywhere; generation would need Gumbel's improved-policy target first. Detail: `artifacts/low-budget-2026-11-19/REPORT.md` |
+| Padded board input: stones keep their 1/38 pixel size, smaller boards centred on the canvas with a mask in plane 6, instead of stretching the board and giving the stone size (2026-11-25) | One matched fit per arm on the same mixed replay, 3 epochs, 400 games per board at 800 Gumbel simulations: against radius, 187-213 (0.47, CI 0.42-0.52) on 1/18, 191-209 (0.48) on 1/28, 240-160 (0.60, CI 0.55-0.65) on 1/38. Better on the big board, not on the small ones, one seed. Being continued as an RL run from strong-mixed on branch `padded-rl` (2026-12-04). Converting a radius net needs the stem's plane-6 weights scaled by 2/38, or the converted net starts at policy KL 107; and the exported pooling must divide before summing, or fp16 TensorRT overflows to NaN. Detail: `artifacts/gumbel-rl-2026-11-19/mixed-board-pilot/` |
 
 ## Closed ideas
 
@@ -30,6 +31,7 @@ Don't reopen these without new evidence.
 
 | Idea | Verdict |
 |---|---|
+| Self-play on one board size (`VGO_BOARD_MIX=100:38`) | Collapsed the small board unseen. gumbel-rl trained 1/38 only from update 199 and rated 1/38 only; there it plateaued from about update 218. On 1/18, update 233 lost to update 206 2-198 under plain search at 2000 simulations and 9-191 under Gumbel 32 at 800, all 400 games distinct (2026-12-04). Train on the mix of boards that will be played, and rate every one of them (`VGO_ANCHOR_BOARDS`). Detail: `artifacts/gumbel-rl-2026-11-19/check-233-vs-206-2026-12-04/` |
 | First-play reduction at small budgets | No effect: 51% and 51% against plain at 8 simulations, 50% and 47% at 32, on 1/18 and 1/38. Kept as option `fpu=R` |
 | Plain search is weak at small budgets because the sampler misses good moves | Refuted: sampling the plain seat's candidates closer to the policy (coarse pool 4, or 1 = the exact policy) made it lose more to the raw policy, 75% and 82% against 57% on 1/18 |
 | Warm-started incremental training | Lost 41-7 to a from-scratch model on the same corpus |
