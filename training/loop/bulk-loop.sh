@@ -105,7 +105,13 @@ epochs="${VGO_EPOCHS:-1}"
 scratch_epochs="${VGO_SCRATCH_EPOCHS:-3}"
 # Warm-start the first update of this launch from this checkpoint instead of the
 # previous update's, e.g. a chain trained offline. Later updates chain as usual.
+# Update 0 too: the padded bootstrap set this, and update 0 trained from random
+# weights anyway, because warm starts used to require update > 0.
 initial_checkpoint="${VGO_INITIAL_CHECKPOINT:-}"
+if [ -n "$initial_checkpoint" ] && [ ! -f "$initial_checkpoint" ]; then
+  echo "VGO_INITIAL_CHECKPOINT does not exist: $initial_checkpoint" >&2
+  exit 2
+fi
 # Value targets: 16 positions per game, spread evenly, at a total value weight
 # of 1/16 of an unthinned window. Every ply of a game shares one outcome, so the
 # full window memorized ~800 labels; on update 23's window this recipe cut
@@ -472,8 +478,9 @@ for ((update = first_update; unlimited_updates || update < first_update + update
   previous_checkpoint="$models/update-$(printf '%06d' $((update - 1))).pt"
   warm_flags=()
   update_epochs="$scratch_epochs"
-  [ "$update" -eq "$first_update" ] && [ -n "$initial_checkpoint" ] && previous_checkpoint="$initial_checkpoint"
-  if [ "$warm_start" = "1" ] && [ "$update" -gt 0 ] && [ -f "$previous_checkpoint" ]; then
+  from_initial=0
+  [ "$update" -eq "$first_update" ] && [ -n "$initial_checkpoint" ] && previous_checkpoint="$initial_checkpoint" && from_initial=1
+  if [ "$warm_start" = "1" ] && { [ "$update" -gt 0 ] || [ "$from_initial" = 1 ]; } && [ -f "$previous_checkpoint" ]; then
     warm_flags=(--initial-checkpoint "$previous_checkpoint")
     update_epochs="$epochs"
     echo "[loop] update $update: warm start from ${previous_checkpoint##*/}, $update_epochs epoch(s) on the most recent $window samples"
