@@ -57,5 +57,14 @@ def native_field(canvas, extent):
 
 
 def masked_pool(features, valid):
-    weights = F.adaptive_avg_pool2d(valid.float(), features.shape[-2:]).to(features.dtype)
-    return (features * weights).sum(dim=(-2, -1)) / weights.sum(dim=(-2, -1)).clamp_min(1)
+    """Mean of `features` over the board, weighted by how much of each cell it covers.
+
+    The weights are divided by their total before the multiply, never the sum
+    by it afterwards: TensorRT runs the exported graph in fp16, where a raw sum
+    over a feature map passes 65504 long before the mean does, and the
+    overflow came out of the value head as NaN ("invalid inference value" in
+    the generator). Same function either way, including the clamp.
+    """
+    weights = F.adaptive_avg_pool2d(valid.float(), features.shape[-2:])
+    weights = weights / weights.sum(dim=(-2, -1), keepdim=True).clamp_min(1)
+    return (features * weights.to(features.dtype)).sum(dim=(-2, -1))

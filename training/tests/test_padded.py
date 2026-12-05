@@ -8,7 +8,7 @@ import torch
 
 from vgo_training.learner import LearnerConfig
 from vgo_training.model import build_model, load_model
-from vgo_training.padded import center_pad, native_field
+from vgo_training.padded import center_pad, masked_pool, native_field
 
 SIZE = 32
 
@@ -74,6 +74,20 @@ class CenterPadTests(unittest.TestCase):
             peak = ((mass.sum(1) * rows).sum() / mass.sum(), (mass.sum(0) * rows).sum() / mass.sum())
             self.assertLess(abs(peak[0].item() - (row - 0.5)), 1.5, radius)
             self.assertLess(abs(peak[1].item() - (col - 0.5)), 1.5, radius)
+
+
+class MaskedPoolTests(unittest.TestCase):
+    def test_mean_survives_half_precision(self):
+        # The exported graph runs in fp16 under TensorRT. A raw sum over the map
+        # overflows there long before the mean does; that came out of the value
+        # head as NaN and stopped the generator.
+        valid = torch.zeros(1, 1, 128, 128)
+        valid[..., 32:96, 32:96] = 1
+        features = torch.full((1, 4, 64, 64), 300.0)
+        for dtype in (torch.float32, torch.float16):
+            pooled = masked_pool(features.to(dtype), valid)
+            self.assertTrue(torch.isfinite(pooled).all(), dtype)
+            self.assertTrue(torch.allclose(pooled.float(), torch.full((1, 4), 300.0), rtol=1e-2), dtype)
 
 
 class PaddedModelTests(unittest.TestCase):
