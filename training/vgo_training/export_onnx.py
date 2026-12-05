@@ -120,6 +120,11 @@ def export(arguments: argparse.Namespace) -> dict[str, object]:
         "vgo.input_precision": "float16" if arguments.packed_input else "float32",
         "vgo.input_layout": "packed" if arguments.packed_input else "dense",
     }
+    # Only when padded, so a radius export stays byte-identical to before. The
+    # graph does the padding itself, so a consumer feeds both kinds the same
+    # compact-radius raster; this is for telling them apart.
+    if checkpoint.get("board_representation", "radius") != "radius":
+        properties["vgo.board_representation"] = str(checkpoint["board_representation"])
     onnx.helper.set_model_props(model_proto, properties)
     onnx.checker.check_model(model_proto, full_check=True)
     onnx.save_model(model_proto, temporary_path, save_as_external_data=False)

@@ -5,6 +5,7 @@ from pathlib import Path
 import torch
 from torch import nn
 
+from .padded import center_pad, masked_pool, native_field
 from .attention import BoardTransformerBlock
 
 
@@ -301,8 +302,15 @@ class DDRNetPolicyValueNet(nn.Module):
         raster_resolution: int | None = None,
         norms_per_block: int = 2,
         shape: dict[str, object] | None = None,
+        board_representation: str = "radius",
     ) -> None:
         super().__init__()
+        if board_representation not in {"radius", "padded"}:
+            raise ValueError(f"Unknown board representation: {board_representation}")
+        if board_representation == "padded" and channels != 7:
+            raise ValueError("Padded positions need the compact-radius raster input")
+        self.board_representation = board_representation
+
         shape = shape or {}
         # A misspelled key would otherwise train the default net under a new name.
         if unknown := set(shape) - SHAPE_KEYS:
@@ -539,7 +547,14 @@ class DDRNetPolicyValueNet(nn.Module):
             inputs = cls._resize(inputs, size)
         return inputs
 
-    def forward(self, states: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def forward(self, states: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        # Padded: the board keeps a 1/38 stone's pixel size on a fixed canvas,
+        # centred, with plane 6 turned from the stone diameter into a board
+        # mask. Radius: the board fills the canvas and plane 6 says how big a
+        # stone is. Either way the policy comes back on the board's own grid.
+        extent = valid = None
+        if self.board_representation == "padded":
+            states, extent, valid = center_pad(states)
         detail = self.detail_entry(self.stem(states))
 
         # Both directions consume the pre-fusion branch values. This is the
@@ -591,11 +606,12 @@ class DDRNetPolicyValueNet(nn.Module):
             ownership_features: nn.Module | None = None,
             ownership_map: nn.Module | None = None,
         ) -> tuple[torch.Tensor, ...]:
-            placement = policy_map(policy_features(fused_features))
-            placement = self._resize_policy(placement, target_size).flatten(
-                start_dim=1
-            )
-            pooled = semantic_features.mean(dim=(-2, -1))
+            placement = self._resize_policy(policy_map(policy_features(fused_features)), target_size)
+            if extent is not None:
+                placement = native_field(placement, extent)
+            placement = placement.flatten(start_dim=1)
+            pooled = (semantic_features.mean(dim=(-2, -1)) if valid is None
+                      else masked_pool(semantic_features, valid))
             logits = torch.cat((placement, pass_head(pooled)), dim=1)
             values = value_head(pooled)
             if ownership_features is None:
@@ -610,8 +626,10 @@ class DDRNetPolicyValueNet(nn.Module):
             # need a bounded output; the head learns the bound from the data.
             ownership = self._resize_policy(
                 ownership_map(ownership_features(fused_features)), target_size
-            ).flatten(start_dim=1)
-            return logits, values, ownership
+            )
+            if extent is not None:
+                ownership = native_field(ownership, extent)
+            return logits, values, ownership.flatten(start_dim=1)
 
         policy_logits, values = heads(
             semantic,
@@ -673,6 +691,7 @@ def build_model(
     raster_resolution: int | None = None,
     norms_per_block: int = 2,
     shape: dict[str, object] | None = None,
+    board_representation: str = "radius",
 ) -> DDRNetPolicyValueNet:
     """`policy_resolution` coarsens the placement grid the policy head emits
     while leaving the input raster untouched; None keeps them equal.
@@ -691,6 +710,7 @@ def build_model(
         raster_resolution=raster_resolution,
         norms_per_block=norms_per_block,
         shape=shape,
+        board_representation=board_representation,
     )
 
 
@@ -724,6 +744,7 @@ def load_model(checkpoint_path: Path) -> tuple[DDRNetPolicyValueNet, dict[str, o
         raster_resolution=height,
         norms_per_block=int(checkpoint.get("norms_per_block", 2)),
         shape=checkpoint.get("shape"),
+        board_representation=checkpoint.get("board_representation", "radius"),
     )
     # The batch-normalized twin heads and the ownership head exist only while
     # training, so an exported model lacks them. Everything inference reads

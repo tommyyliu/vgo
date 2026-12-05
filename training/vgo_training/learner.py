@@ -107,6 +107,10 @@ class LearnerConfig:
     # targets, which is 0.016 MB per sample. The head still exists and still
     # exports as nothing, so this is reversible without touching model identity.
     ownership_weight: float = OWNERSHIP_WEIGHT
+    # How a board smaller than 1/38 reaches the net: "radius" stretches it over
+    # the canvas and says the stone size in plane 6; "padded" keeps stones at
+    # the 1/38 size and centres the board with a mask. See padded.py.
+    board_representation: str = "radius"
     # Share of tail plies to train on. Every ply stays on disk, so this can change
     # without regenerating anything.
     tail_keep: float = 1.0
@@ -184,6 +188,8 @@ class LearnerConfig:
             raise ValueError("report interval must be positive")
         if not 0.0 <= self.validation_fraction < 1.0:
             raise ValueError("validation fraction must be in [0, 1)")
+        if self.board_representation not in {"radius", "padded"}:
+            raise ValueError("board representation must be radius or padded")
         if not math.isfinite(self.ownership_weight) or self.ownership_weight < 0.0:
             raise ValueError("ownership weight must be finite and nonnegative")
         if not 0.0 < self.tail_keep <= 1.0:
@@ -1444,6 +1450,7 @@ class PersistentLearner:
             and self.current_checkpoint == path
             and self._current_checkpoint_signature == _checkpoint_signature(path)
             and self._current_checkpoint_digest is not None
+            and metadata.get("board_representation", "radius") == config.board_representation
             and self._device == self._resolve_device(config.device)
             and self._compiled
             == bool(
@@ -1535,6 +1542,7 @@ class PersistentLearner:
                 and int(metadata.get("norms_per_block", 2)) == config.norms_per_block
                 and int(metadata.get("stem_stride", 4)) == config.stem_stride
                 and metadata.get("shape") == config.shape
+                and metadata.get("board_representation", "radius") == config.board_representation
             )
             if reused:
                 parent_checkpoint = str(self.current_checkpoint)
@@ -1565,6 +1573,12 @@ class PersistentLearner:
                     raise ValueError("initial checkpoint does not match replay tensor shape")
                 # The shape check above does not cover this: two layouts can
                 # share a width and differ in what a plane *means*.
+                if checkpoint.get("board_representation", "radius") != config.board_representation:
+                    raise ValueError(
+                        "initial checkpoint uses the "
+                        f"{checkpoint.get('board_representation', 'radius')} board representation, "
+                        f"not {config.board_representation}"
+                    )
                 parent_kind = checkpoint.get("raster_kind")
                 if (
                     config.raster_kind is not None
@@ -1609,6 +1623,7 @@ class PersistentLearner:
                     context_attention_blocks=config.context_attention_blocks,
                     attention_heads=config.attention_heads,
                     raster_resolution=window.height,
+                    board_representation=config.board_representation,
                 )
                 checkpoint = {}
                 metadata = {
@@ -1627,6 +1642,7 @@ class PersistentLearner:
                     "context_attention_blocks": config.context_attention_blocks,
                     "attention_heads": config.attention_heads,
                 }
+            metadata["board_representation"] = config.board_representation
             model = model.to(device)
             compiled = bool(config.compile and device.type == "cuda")
             if compiled:

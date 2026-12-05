@@ -219,6 +219,17 @@ anchor_lag="${VGO_ANCHOR_LAG:-6}"
 anchor_radius="${VGO_ANCHOR_RADIUS:-0.02631578947368421}"
 anchor_max_plies="${VGO_ANCHOR_MAX_PLIES:-312}"
 anchor_komi="${VGO_ANCHOR_KOMI:-0.019390581717451522}"
+# Rate on several boards at once, as stone-radius denominators: "38 28 18".
+# Unset, rating stays on the single board above. A run that trains on a board
+# mix needs every size rated: gumbel-rl trained on 1/38 alone, its 1/38 ratings
+# never moved, and by update 233 it lost 2-198 on 1/18 with nothing to show it.
+# Each board gets the same opponents. 1/38 keeps `anchor.jsonl`, which the
+# dashboard reads; every other board writes `anchor-<units>.jsonl`, since one
+# rating graph over mixed boards would average away exactly what this catches.
+# Radius, komi and ply cap follow from the size: 1/units, 28/units^2 (the komi
+# coefficient's centre) and generation's 70 * (units/18)^2.
+read -r -a anchor_boards <<< "${VGO_ANCHOR_BOARDS:-}"
+board_representation="${VGO_BOARD_REPRESENTATION:-radius}"
 maximum_plies="${VGO_MAX_PLIES:-70}"
 seed_model="${VGO_SEED_MODEL:-}"
 [ -n "$seed_model" ] && seed_model="$(cd "$(dirname "$seed_model")" && pwd)/$(basename "$seed_model")"
@@ -491,6 +502,7 @@ for ((update = first_update; unlimited_updates || update < first_update + update
       --model-width 64 --blocks 16 --context-attention-blocks "$context_attention_blocks" \
       "${shape_flags[@]}" \
       --attention-heads 8 --norm-groups 8 --norms-per-block "$norms_per_block" --precision bfloat16 \
+      --board-representation "$board_representation" \
       --epochs "$update_epochs" --batch-size 64 --learning-rate 0.0005 \
       --value-weight "$value_weight" --value-labels-per-game "$value_labels_per_game" \
       --ownership-weight "$ownership_weight" --validation-fraction 0.1 \
@@ -618,22 +630,35 @@ for model in random.Random(int(sys.argv[2])).sample(pool, count):
       for opponent in "${chosen[@]}"; do opponent_flags+=(--opponent "$opponent"); done
       echo "[loop] update $update: rating match against ${#chosen[@]} sampled models"
       printf '[loop]   %s\n' "${chosen[@]##*/}"
-      "$root/target/release/vgo-arena" \
-        --candidate "$onnx" "${opponent_flags[@]}" \
-        --candidate-raster-kind compact-radius \
-        --radius "$anchor_radius" --komi "$anchor_komi" \
-        --policy-resolution 128 --resolution "$resolution" \
-        --simulations "$anchor_simulations" --pairs "$anchor_pairs" \
-        --max-plies "$anchor_max_plies" --threads 8 --maximum-batch 32 \
-        --random-stop-after "$random_stop_after" --random-stop-probability "$random_stop_probability" \
-        --coarse-pool 16 --widening-coefficient 4.0 --maximum-candidates 321 \
-        "${anchor_search_flags[@]}" --seed $((500000 + update)) \
-        >> "$output/anchor.jsonl" 2>>"$output/anchor.log"
-      # The arena intermittently aborts in teardown after writing its JSON, at 8
-      # threads and at 16, so a non-zero exit here is not necessarily a bad
-      # measurement. It is recorded rather than acted on.
-      status=$?
-      [ "$status" -ne 0 ] && echo "[loop] rating arena exited $status (results may still be valid)" >&2
+      # One line per board: units radius komi max-plies results-name.
+      if [ "${#anchor_boards[@]}" -eq 0 ]; then
+        boards="38 $anchor_radius $anchor_komi $anchor_max_plies anchor"
+      else
+        boards=$("$python" -c "
+import math, sys
+for units in map(int, sys.argv[1:]):
+    name = 'anchor' if units == 38 else f'anchor-{units}'
+    print(units, repr(1 / units), repr(28 / units**2), math.ceil(70 * (units / 18) ** 2), name)
+" "${anchor_boards[@]}")
+      fi
+      while read -r units board_radius board_komi board_plies results; do
+        "$root/target/release/vgo-arena" \
+          --candidate "$onnx" "${opponent_flags[@]}" \
+          --candidate-raster-kind compact-radius \
+          --radius "$board_radius" --komi "$board_komi" \
+          --policy-resolution 128 --resolution "$resolution" \
+          --simulations "$anchor_simulations" --pairs "$anchor_pairs" \
+          --max-plies "$board_plies" --threads 8 --maximum-batch 32 \
+          --random-stop-after "$random_stop_after" --random-stop-probability "$random_stop_probability" \
+          --coarse-pool 16 --widening-coefficient 4.0 --maximum-candidates 321 \
+          "${anchor_search_flags[@]}" --seed $((500000 + update)) \
+          >> "$output/$results.jsonl" 2>>"$output/$results.log" < /dev/null
+        # The arena intermittently aborts in teardown after writing its JSON, at 8
+        # threads and at 16, so a non-zero exit here is not necessarily a bad
+        # measurement. It is recorded rather than acted on.
+        status=$?
+        [ "$status" -ne 0 ] && echo "[loop] rating arena on 1/$units exited $status (results may still be valid)" >&2
+      done <<< "$boards"
     fi
   fi
 done

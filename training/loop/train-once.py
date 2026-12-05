@@ -75,6 +75,11 @@ def main() -> None:
     parser.add_argument("--norms-per-block", type=int, choices=(1, 2), default=2)
     parser.add_argument("--stem-stride", type=int, choices=(1, 2, 4), default=4)
     parser.add_argument(
+        "--board-representation", choices=("radius", "padded"), default="radius",
+        help="radius: the board fills the canvas, plane 6 holds the stone size. "
+        "padded: stones keep their 1/38 size on a centred, masked board.",
+    )
+    parser.add_argument(
         "--shape", type=json.loads, default=None,
         help="JSON of departures from the default shape; see SHAPE_KEYS in model.py",
     )
@@ -161,6 +166,7 @@ def main() -> None:
         norm_groups=arguments.norm_groups,
         norms_per_block=arguments.norms_per_block,
         stem_stride=arguments.stem_stride,
+        board_representation=arguments.board_representation,
         shape=arguments.shape,
         threads=arguments.threads,
         device=arguments.device,
