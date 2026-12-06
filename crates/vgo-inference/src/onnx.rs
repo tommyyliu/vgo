@@ -1087,6 +1087,19 @@ fn validate_model(session: &Session, config: &OnnxServiceConfig) -> Result<(), E
             "ONNX checkpoint digest metadata is invalid",
         ));
     }
+    // TensorRT in fp32 computes a masked-board graph wrongly: on strong-mixed
+    // fitted as masked, logits off by 1e7 and every value 1.0, on 1/38 too,
+    // where the CUDA provider in fp32 and TensorRT in fp16 both match PyTorch.
+    // Attaching probe outputs moved the fault, so it is in TensorRT's fusion.
+    // A wrong evaluator plays legal, terrible games: refuse it.
+    if config.provider == OnnxProvider::TensorRt
+        && !config.fp16
+        && metadata.custom("vgo.board_representation").as_deref() == Some("masked")
+    {
+        return Err(EvaluationError::new(
+            "TensorRT computes masked-board models wrongly in fp32: use fp16, or the cuda provider",
+        ));
+    }
     let policy = config.policy.unwrap_or(config.raster);
     for (key, expected) in [
         ("vgo.channels", config.raster.channels()),
