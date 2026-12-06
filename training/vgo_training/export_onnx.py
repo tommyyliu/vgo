@@ -120,7 +120,7 @@ def export(arguments: argparse.Namespace) -> dict[str, object]:
         "vgo.input_precision": "float16" if arguments.packed_input else "float32",
         "vgo.input_layout": "packed" if arguments.packed_input else "dense",
     }
-    # Only when padded, so a radius export stays byte-identical to before. The
+    # Only when masked, so a radius export's graph and properties stay as before. The
     # graph does the padding itself, so a consumer feeds both kinds the same
     # compact-radius raster; this is for telling them apart.
     if checkpoint.get("board_representation", "radius") != "radius":

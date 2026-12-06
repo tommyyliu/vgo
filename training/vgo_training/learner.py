@@ -108,8 +108,9 @@ class LearnerConfig:
     # exports as nothing, so this is reversible without touching model identity.
     ownership_weight: float = OWNERSHIP_WEIGHT
     # How a board smaller than 1/38 reaches the net: "radius" stretches it over
-    # the canvas and says the stone size in plane 6; "padded" keeps stones at
-    # the 1/38 size and centres the board with a mask. See padded.py.
+    # the canvas and says the stone size in plane 6; "masked" keeps stones at
+    # the 1/38 size, centres the board, and has every layer read board cells
+    # only. See padded.py.
     board_representation: str = "radius"
     # Share of tail plies to train on. Every ply stays on disk, so this can change
     # without regenerating anything.
@@ -188,8 +189,8 @@ class LearnerConfig:
             raise ValueError("report interval must be positive")
         if not 0.0 <= self.validation_fraction < 1.0:
             raise ValueError("validation fraction must be in [0, 1)")
-        if self.board_representation not in {"radius", "padded"}:
-            raise ValueError("board representation must be radius or padded")
+        if self.board_representation not in {"radius", "masked"}:
+            raise ValueError("board representation must be radius or masked")
         if not math.isfinite(self.ownership_weight) or self.ownership_weight < 0.0:
             raise ValueError("ownership weight must be finite and nonnegative")
         if not 0.0 < self.tail_keep <= 1.0:

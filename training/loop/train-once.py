@@ -75,9 +75,10 @@ def main() -> None:
     parser.add_argument("--norms-per-block", type=int, choices=(1, 2), default=2)
     parser.add_argument("--stem-stride", type=int, choices=(1, 2, 4), default=4)
     parser.add_argument(
-        "--board-representation", choices=("radius", "padded"), default="radius",
+        "--board-representation", choices=("radius", "masked"), default="radius",
         help="radius: the board fills the canvas, plane 6 holds the stone size. "
-        "padded: stones keep their 1/38 size on a centred, masked board.",
+        "masked: stones keep their 1/38 size on a centred board, and every layer "
+        "reads board cells only.",
     )
     parser.add_argument(
         "--shape", type=json.loads, default=None,

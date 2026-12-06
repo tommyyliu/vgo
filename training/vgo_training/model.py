@@ -5,7 +5,10 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from .padded import center_pad, masked_pool, native_field
+from .padded import (
+    center_pad, masked, masked_batch_norm, masked_group_norm, masked_pool,
+    native_field, normalized,
+)
 from .attention import BoardTransformerBlock
 
 
@@ -31,6 +34,30 @@ def residual_stack(
         ResidualBlock(width, groups=groups, norms_per_block=norms_per_block)
         for _ in range(blocks)
     ]
+
+
+def run_masked(layers: nn.Sequential, features: torch.Tensor, board) -> torch.Tensor:
+    """Run `layers` in order, keeping every cell off the board at zero.
+
+    `board` None is the radius net: the layers run exactly as the module would.
+    Otherwise each convolution, pool and norm is followed by the mask, so given
+    zero off the board, this returns zero off the board, and every layer after
+    sees the board's edge as zero padding. See `padded.py`.
+    """
+    if board is None:
+        return layers(features)
+    for layer in layers:
+        if isinstance(layer, (ResidualBlock, BottleneckBlock)):
+            features = layer(features, board)
+        elif isinstance(layer, nn.GroupNorm):
+            features = masked(masked_group_norm(layer, features, board), board)
+        elif isinstance(layer, (nn.Conv2d, nn.AvgPool2d)):
+            features = masked(layer(features), board)
+        elif isinstance(layer, (nn.ReLU, nn.Identity)):
+            features = layer(features)
+        else:
+            raise TypeError(f"no masked form of {type(layer).__name__}")
+    return features
 
 
 def value_head(channels: int) -> nn.Sequential:
@@ -115,8 +142,8 @@ class ResidualBlock(nn.Module):
             if norms_per_block == 1:
                 self.layers = self.layers[:-1]
 
-    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
-        return torch.relu(inputs + self.layers(inputs))
+    def forward(self, inputs: torch.Tensor, board=None) -> torch.Tensor:
+        return torch.relu(inputs + run_masked(self.layers, inputs, board))
 
 
 class BottleneckBlock(nn.Module):
@@ -142,8 +169,8 @@ class BottleneckBlock(nn.Module):
             norm(width),
         )
 
-    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
-        return torch.relu(inputs + self.layers(inputs))
+    def forward(self, inputs: torch.Tensor, board=None) -> torch.Tensor:
+        return torch.relu(inputs + run_masked(self.layers, inputs, board))
 
 
 class _Down(nn.Module):
@@ -192,8 +219,8 @@ class _Down(nn.Module):
             for _ in range(attention_blocks)
         )
 
-    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
-        features = self.body(self.reduce(inputs))
+    def forward(self, inputs: torch.Tensor, board=None) -> torch.Tensor:
+        features = run_masked(self.body, run_masked(self.reduce, inputs, board), board)
         for block in self.attention:
             features = block(features)
         return features
@@ -244,7 +271,9 @@ class _DDRContext(nn.Module):
             inputs, size=size, mode="bilinear", align_corners=False
         )
 
-    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+    def forward(self, inputs: torch.Tensor, board=None) -> torch.Tensor:
+        if board is not None:
+            return self._masked_forward(inputs, board)
         size = inputs.shape[-2:]
         native = self.scale0(inputs)
         half = self.process1(self._resize(self.scale1(inputs), size) + native)
@@ -253,6 +282,20 @@ class _DDRContext(nn.Module):
         )
         combined = torch.cat((native, half, global_context), dim=1)
         return torch.relu(self.compression(combined) + self.shortcut(inputs))
+
+    def _masked_forward(self, inputs: torch.Tensor, board) -> torch.Tensor:
+        """`forward` over board cells only: the same layers, in the same order."""
+        size = inputs.shape[-2:]
+        native = run_masked(self.scale0, inputs, board)
+        coarse = run_masked(self.scale1, inputs, board)
+        upsampled = normalized(lambda features: self._resize(features, size), coarse, board)
+        half = run_masked(self.process1, masked(upsampled + native, board), board)
+        # scale2 is a global average and then a 1x1 conv on the 1x1 result,
+        # which the resize to `size` only broadcasts.
+        global_context = self.scale2[1:](masked_pool(inputs, board)[:, :, None, None])
+        global_context = run_masked(self.process2, masked(global_context + half, board), board)
+        combined = torch.cat((native, half, global_context), dim=1)
+        return masked(torch.relu(self.compression(combined) + self.shortcut(inputs)), board)
 
 
 # Experimental departures from the shape `width` and `blocks` imply, as a dict so
@@ -305,10 +348,17 @@ class DDRNetPolicyValueNet(nn.Module):
         board_representation: str = "radius",
     ) -> None:
         super().__init__()
-        if board_representation not in {"radius", "padded"}:
+        if board_representation == "padded":
+            raise ValueError(
+                "The padded board representation, which masked only the input, was "
+                "replaced by masked; its checkpoints need the experiment/padded-rl worktree"
+            )
+        if board_representation not in {"radius", "masked"}:
             raise ValueError(f"Unknown board representation: {board_representation}")
-        if board_representation == "padded" and channels != 7:
-            raise ValueError("Padded positions need the compact-radius raster input")
+        if board_representation == "masked" and channels != 7:
+            raise ValueError("Masked positions need the compact-radius raster input")
+        if board_representation == "masked" and context_attention_blocks:
+            raise ValueError("Attention has no masked form: it would attend to the margin")
         self.board_representation = board_representation
 
         shape = shape or {}
@@ -548,48 +598,55 @@ class DDRNetPolicyValueNet(nn.Module):
         return inputs
 
     def forward(self, states: torch.Tensor) -> tuple[torch.Tensor, ...]:
-        # Padded: the board keeps a 1/38 stone's pixel size on a fixed canvas,
-        # centred, with plane 6 turned from the stone diameter into a board
-        # mask. Radius: the board fills the canvas and plane 6 says how big a
-        # stone is. Either way the policy comes back on the board's own grid.
-        extent = valid = None
-        if self.board_representation == "padded":
-            states, extent, valid = center_pad(states)
-        detail = self.detail_entry(self.stem(states))
+        # Masked: the board keeps a 1/38 stone's pixel size on a fixed canvas,
+        # centred, and every layer reads board cells only (see padded.py).
+        # Radius: the board fills the canvas and plane 6 says how big a stone
+        # is. Either way the policy comes back on the board's own grid.
+        # `board` None leaves every step below exactly the radius net's.
+        board = None
+        if self.board_representation == "masked":
+            states, board = center_pad(states)
+
+        def resize(features: torch.Tensor, size) -> torch.Tensor:
+            return normalized(lambda inputs: self._resize(inputs, size), features, board)
+
+        detail = run_masked(
+            self.detail_entry, run_masked(self.stem, states, board), board
+        )
 
         # Both directions consume the pre-fusion branch values. This is the
         # bilateral exchange that distinguishes DDRNet from a one-way decoder.
-        detail_before = self.detail_stage1(detail)
-        context_before = self.context_stage1(detail)
-        detail = torch.relu(
+        detail_before = run_masked(self.detail_stage1, detail, board)
+        context_before = self.context_stage1(detail, board)
+        detail = masked(torch.relu(
             detail_before
-            + self._resize(
+            + resize(
                 self.context_to_detail1(context_before),
                 detail_before.shape[-2:],
             )
-        )
-        context = torch.relu(
+        ), board)
+        context = masked(torch.relu(
             context_before + self.detail_to_context1(detail_before)
-        )
+        ), board)
 
-        detail_before = self.detail_stage2(detail)
-        context_before = self.context_stage2(context)
-        detail = torch.relu(
+        detail_before = run_masked(self.detail_stage2, detail, board)
+        context_before = self.context_stage2(context, board)
+        detail = masked(torch.relu(
             detail_before
-            + self._resize(
+            + resize(
                 self.context_to_detail2(context_before),
                 detail_before.shape[-2:],
             )
-        )
-        context = torch.relu(
-            context_before + self.detail_to_context2(detail_before)
-        )
+        ), board)
+        context = masked(torch.relu(
+            context_before + run_masked(self.detail_to_context2, detail_before, board)
+        ), board)
 
-        semantic = self.context(context)
-        fused = torch.relu(
-            self.detail_tail(detail)
-            + self._resize(self.semantic_to_fused(semantic), detail.shape[-2:])
-        )
+        semantic = self.context(context, board)
+        fused = masked(torch.relu(
+            run_masked(self.detail_tail, detail, board)
+            + resize(self.semantic_to_fused(semantic), detail.shape[-2:])
+        ), board)
         target_size = (
             (self.policy_resolution, self.policy_resolution)
             if self.policy_resolution is not None
@@ -606,12 +663,14 @@ class DDRNetPolicyValueNet(nn.Module):
             ownership_features: nn.Module | None = None,
             ownership_map: nn.Module | None = None,
         ) -> tuple[torch.Tensor, ...]:
-            placement = self._resize_policy(policy_map(policy_features(fused_features)), target_size)
-            if extent is not None:
-                placement = native_field(placement, extent)
+            placement = normalized(
+                lambda inputs: self._resize_policy(inputs, target_size),
+                policy_map(policy_features(fused_features)), board,
+            )
+            if board is not None:
+                placement = native_field(placement, board)
             placement = placement.flatten(start_dim=1)
-            pooled = (semantic_features.mean(dim=(-2, -1)) if valid is None
-                      else masked_pool(semantic_features, valid))
+            pooled = masked_pool(semantic_features, board)
             logits = torch.cat((placement, pass_head(pooled)), dim=1)
             values = value_head(pooled)
             if ownership_features is None:
@@ -624,11 +683,12 @@ class DDRNetPolicyValueNet(nn.Module):
             # output is pinned. That is the same trap the scalar value head was
             # in before it became categorical. MSE against +/-1 targets does not
             # need a bounded output; the head learns the bound from the data.
-            ownership = self._resize_policy(
-                ownership_map(ownership_features(fused_features)), target_size
+            ownership = normalized(
+                lambda inputs: self._resize_policy(inputs, target_size),
+                ownership_map(ownership_features(fused_features)), board,
             )
-            if extent is not None:
-                ownership = native_field(ownership, extent)
+            if board is not None:
+                ownership = native_field(ownership, board)
             return logits, values, ownership.flatten(start_dim=1)
 
         policy_logits, values = heads(
@@ -660,8 +720,8 @@ class DDRNetPolicyValueNet(nn.Module):
             self.ownership_map,
         )[2]
         normed_logits, normed_values, normed_ownership = heads(
-            self.semantic_norm(semantic),
-            self.fused_norm(fused),
+            masked(masked_batch_norm(self.semantic_norm, semantic, board), board),
+            masked(masked_batch_norm(self.fused_norm, fused, board), board),
             self.policy_features_normed,
             self.policy_map_normed,
             self.pass_head_normed,
