@@ -60,6 +60,15 @@ def run_masked(layers: nn.Sequential, features: torch.Tensor, board) -> torch.Te
     return features
 
 
+def short_term_head(channels: int, horizons: int) -> nn.Sequential:
+    """The value head's shape with a pair of win/loss logits per horizon."""
+    return nn.Sequential(
+        nn.Linear(channels, channels),
+        nn.ReLU(),
+        nn.Linear(channels, 2 * horizons),
+    )
+
+
 def value_head(channels: int) -> nn.Sequential:
     return nn.Sequential(
         nn.Linear(channels, channels),
@@ -577,6 +586,22 @@ class DDRNetPolicyValueNet(nn.Module):
         if norm_groups is not None:
             apply_he_initialization(self)
 
+    def add_short_term_heads(self, horizons: int) -> None:
+        """Training-only heads for short-term value targets, one pair of
+        win/loss logits per horizon (see short_term_value.py).
+
+        Added after construction, so a net without them -- every checkpoint
+        before they existed -- builds and exports exactly as before. Like the
+        value head they read pooled context features, with a normalized twin
+        that takes most of the loss. Neither is in the exported graph.
+        """
+        if horizons < 1:
+            raise ValueError("short-term heads need at least one horizon")
+        channels = self.value_head[0].in_features
+        self.short_term_horizons = horizons
+        self.short_term_head = short_term_head(channels, horizons)
+        self.short_term_head_normed = short_term_head(channels, horizons)
+
     @staticmethod
     def _resize(inputs: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
         return nn.functional.interpolate(
@@ -719,8 +744,9 @@ class DDRNetPolicyValueNet(nn.Module):
             self.ownership_features,
             self.ownership_map,
         )[2]
+        normed_semantic = masked(masked_batch_norm(self.semantic_norm, semantic, board), board)
         normed_logits, normed_values, normed_ownership = heads(
-            masked(masked_batch_norm(self.semantic_norm, semantic, board), board),
+            normed_semantic,
             masked(masked_batch_norm(self.fused_norm, fused, board), board),
             self.policy_features_normed,
             self.policy_map_normed,
@@ -729,13 +755,23 @@ class DDRNetPolicyValueNet(nn.Module):
             self.ownership_features_normed,
             self.ownership_map_normed,
         )
-        return (
+        outputs = (
             policy_logits,
             values,
             normed_logits,
             normed_values,
             ownership,
             normed_ownership,
+        )
+        if getattr(self, "short_term_head", None) is None:
+            return outputs
+        # [batch, horizons, 2]: win/loss logits per horizon, as the value head's.
+        horizons = self.short_term_horizons
+        short_term = self.short_term_head(masked_pool(semantic, board))
+        normed_short_term = self.short_term_head_normed(masked_pool(normed_semantic, board))
+        return outputs + (
+            short_term.reshape(-1, horizons, 2),
+            normed_short_term.reshape(-1, horizons, 2),
         )
 
 
@@ -774,6 +810,11 @@ def build_model(
     )
 
 
+# Heads only training reads: an exported model lacks them, and a checkpoint
+# from before one existed loads without it.
+TRAINING_ONLY_PREFIXES = ("ownership_", "short_term_")
+
+
 def load_model(checkpoint_path: Path) -> tuple[DDRNetPolicyValueNet, dict[str, object]]:
     """Rebuild a checkpoint's network in eval mode, returning it and the raw checkpoint."""
     checkpoint = torch.load(checkpoint_path, map_location="cpu")
@@ -809,11 +850,13 @@ def load_model(checkpoint_path: Path) -> tuple[DDRNetPolicyValueNet, dict[str, o
     # The batch-normalized twin heads and the ownership head exist only while
     # training, so an exported model lacks them. Everything inference reads
     # still has to be present.
+    if checkpoint.get("short_term_horizons"):
+        model.add_short_term_heads(int(checkpoint["short_term_horizons"]))
     missing, unexpected = model.load_state_dict(checkpoint["state_dict"], strict=False)
     required = [
         name
         for name in missing
-        if not ("_normed" in name or "_norm." in name or name.startswith("ownership_"))
+        if not ("_normed" in name or "_norm." in name or name.startswith(TRAINING_ONLY_PREFIXES))
     ]
     if required:
         raise RuntimeError(
@@ -822,7 +865,7 @@ def load_model(checkpoint_path: Path) -> tuple[DDRNetPolicyValueNet, dict[str, o
         )
     unexpected_trunk = [
         name for name in unexpected
-        if not ("_normed" in name or "_norm." in name or name.startswith("ownership_"))
+        if not ("_normed" in name or "_norm." in name or name.startswith(TRAINING_ONLY_PREFIXES))
     ]
     if unexpected_trunk:
         raise RuntimeError(

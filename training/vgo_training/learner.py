@@ -39,6 +39,7 @@ from .packed_policy import (
     pack_ownership,
 )
 from .model import load_model
+from .short_term_value import HORIZONS as SHORT_TERM_HORIZONS
 from .supervision import (
     DIHEDRAL_TRANSFORMS,
     apply_dihedral,
@@ -107,6 +108,10 @@ class LearnerConfig:
     # targets, which is 0.016 MB per sample. The head still exists and still
     # exports as nothing, so this is reversible without touching model identity.
     ownership_weight: float = OWNERSHIP_WEIGHT
+    # Weight on each short-term value horizon's loss, relative to policy at 1.0
+    # (see short_term_value.py). Nonzero adds the training-only heads to a
+    # model that lacks them; zero trains as before.
+    short_term_value_weight: float = 0.0
     # How a board smaller than 1/38 reaches the net: "radius" stretches it over
     # the canvas and says the stone size in plane 6; "masked" keeps stones at
     # the 1/38 size, centres the board, and has every layer read board cells
@@ -193,6 +198,8 @@ class LearnerConfig:
             raise ValueError("board representation must be radius or masked")
         if not math.isfinite(self.ownership_weight) or self.ownership_weight < 0.0:
             raise ValueError("ownership weight must be finite and nonnegative")
+        if not math.isfinite(self.short_term_value_weight) or self.short_term_value_weight < 0.0:
+            raise ValueError("short-term value weight must be finite and nonnegative")
         if not 0.0 < self.tail_keep <= 1.0:
             raise ValueError("tail keep must be in (0, 1]")
         if self.value_stride < 1:
@@ -975,6 +982,9 @@ class BatchStager:
             # pass slot. Always allocated; shards lacking `final_stones` leave
             # it zero and the loss masks those rows.
             torch.empty((batch, policy_size - 1), dtype=torch.float32, pin_memory=pin),
+            # Short-term value targets, one column per horizon. NaN where a
+            # game recorded no root values, which the loss masks.
+            torch.empty((batch, len(SHORT_TERM_HORIZONS)), dtype=torch.float32, pin_memory=pin),
         )
         device_buffers = None
         if self.device.type == "cuda":
@@ -1069,6 +1079,12 @@ class BatchStager:
                 packed_ownership.expand(part.rows, destination)
             else:
                 destination.copy_(dataset.ownerships.index_select(0, part.rows))
+            short_term = slot.host[5][offset : offset + part_count]
+            source = getattr(dataset, "short_term_values", None)
+            if source is None:
+                short_term.fill_(float("nan"))
+            else:
+                torch.index_select(source, 0, part.rows, out=short_term)
             offset += part_count
         if spec.transform:
             dataset = spec.parts[0].shard.dataset
@@ -1193,7 +1209,7 @@ def evaluate(
     # Five, not four: the stager carries ownership alongside the rest. Metrics
     # do not use it -- the ownership head is training-only -- but the tuple
     # still has to be unpacked.
-    for states, targets, masks, values, _ownership in stager.batches(
+    for states, targets, masks, values, _ownership, _short_term in stager.batches(
         view.batches(batch_size, shuffle=False)
     ):
         with torch.autocast(
@@ -1302,6 +1318,55 @@ def _atomic_torch_save(value: object, output: Path) -> None:
             os.close(descriptor)
 
 
+# Parameters a warm start may add to its parent's model, by name prefix.
+TRAINING_ONLY_ADDED = ("short_term_",)
+
+
+def _optimizer_groups(named: list[tuple[str, nn.Parameter]], config: "LearnerConfig") -> list[list[str]]:
+    """Parameter names per optimizer group, in the order `_build_optimizer` uses."""
+    if config.weight_decay == 0.0:
+        return [[name for name, _ in named]]
+    trained = [(name, p) for name, p in named if p.requires_grad]
+    return [
+        [name for name, p in trained if p.dim() >= 2],
+        [name for name, p in trained if p.dim() < 2],
+    ]
+
+
+def _state_for_added_parameters(
+    saved: dict, model: nn.Module, config: "LearnerConfig", added: tuple[str, ...]
+) -> dict:
+    """An optimizer state saved without the `added` parameters, re-indexed for
+    the model that now has them.
+
+    Optimizer state is keyed by position. The parent's positions are what
+    `_build_optimizer` gives the model without the added parameters, so each
+    saved entry is matched to its parameter by name and moved to that
+    parameter's position now. Added parameters start with no state, as on a
+    fresh optimizer.
+    """
+    named = list(model.named_parameters())
+    before = _optimizer_groups([(n, p) for n, p in named if not n.startswith(added)], config)
+    after = _optimizer_groups(named, config)
+    if len(before) != len(saved["param_groups"]) or any(
+        len(names) != len(group["params"]) for names, group in zip(before, saved["param_groups"])
+    ):
+        raise ValueError("saved optimizer state does not match the model without its added heads")
+    old = {}
+    for names, group in zip(before, saved["param_groups"]):
+        old.update(zip(names, group["params"]))
+    state, groups, position = {}, [], 0
+    for names, group in zip(after, saved["param_groups"]):
+        positions = []
+        for name in names:
+            if name in old and old[name] in saved["state"]:
+                state[position] = saved["state"][old[name]]
+            positions.append(position)
+            position += 1
+        groups.append({**group, "params": positions})
+    return {"state": state, "param_groups": groups}
+
+
 def _build_optimizer(model: nn.Module, config: "LearnerConfig") -> torch.optim.Optimizer:
     if config.weight_decay == 0.0:
         return torch.optim.Adam(model.parameters(), lr=config.learning_rate)
@@ -1380,6 +1445,23 @@ def thin_value_labels(
     return ReplayView(tuple(selections)), kept / max(1, total)
 
 
+def short_term_value_loss(logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+    """Win/loss cross-entropy per horizon against soft targets, summed over horizons.
+
+    `logits` is `[batch, horizons, 2]` and `targets` `[batch, horizons]` in
+    [-1, 1], mover-relative, NaN where the game recorded no root values. A
+    target of 0.4 is a 70% win: the same soft cross-entropy the value head
+    takes for a tie, here for every target. Each horizon is a mean over the
+    whole batch with unknown rows contributing nothing, so the weight is per
+    horizon and a window with no root values trains nothing here.
+    """
+    known = ~torch.isnan(targets)
+    win = (torch.where(known, targets, 0.0).to(torch.float32) + 1.0) / 2.0
+    log_probabilities = torch.log_softmax(logits.float(), dim=-1)
+    per_entry = -(win * log_probabilities[..., 0] + (1.0 - win) * log_probabilities[..., 1])
+    return (per_entry * known.to(per_entry.dtype)).sum() / max(1, targets.shape[0])
+
+
 def masked_value_cross_entropy(
     logits: torch.Tensor, targets: torch.Tensor, scale: float = 1.0
 ) -> torch.Tensor:
@@ -1452,6 +1534,7 @@ class PersistentLearner:
             and self._current_checkpoint_signature == _checkpoint_signature(path)
             and self._current_checkpoint_digest is not None
             and metadata.get("board_representation", "radius") == config.board_representation
+            and (config.short_term_value_weight == 0.0 or bool(metadata.get("short_term_horizons")))
             and self._device == self._resolve_device(config.device)
             and self._compiled
             == bool(
@@ -1544,6 +1627,7 @@ class PersistentLearner:
                 and int(metadata.get("stem_stride", 4)) == config.stem_stride
                 and metadata.get("shape") == config.shape
                 and metadata.get("board_representation", "radius") == config.board_representation
+                and (config.short_term_value_weight == 0.0 or bool(metadata.get("short_term_horizons")))
             )
             if reused:
                 parent_checkpoint = str(self.current_checkpoint)
@@ -1644,6 +1728,14 @@ class PersistentLearner:
                     "attention_heads": config.attention_heads,
                 }
             metadata["board_representation"] = config.board_representation
+            # Heads from the checkpoint come back through load_model; a parent
+            # without them gains fresh ones when this run trains them.
+            gained_short_term = False
+            if config.short_term_value_weight > 0.0 and getattr(model, "short_term_head", None) is None:
+                model.add_short_term_heads(len(SHORT_TERM_HORIZONS))
+                gained_short_term = True
+            if getattr(model, "short_term_head", None) is not None:
+                metadata["short_term_horizons"] = model.short_term_horizons
             model = model.to(device)
             compiled = bool(config.compile and device.type == "cuda")
             if compiled:
@@ -1667,7 +1759,14 @@ class PersistentLearner:
             optimizer = _build_optimizer(model, config)
             if config.restore_optimizer and checkpoint.get("optimizer_state_dict") is not None:
                 try:
-                    optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+                    saved = checkpoint["optimizer_state_dict"]
+                    if gained_short_term:
+                        # The parent's state is indexed by its own parameters,
+                        # which lack the new heads; restore it by name.
+                        saved = _state_for_added_parameters(
+                            saved, model, config, TRAINING_ONLY_ADDED
+                        )
+                    optimizer.load_state_dict(saved)
                     optimizer_restored = True
                 except (ValueError, KeyError) as error:
                     self._log(f"optimizer state not restored: {error}")
@@ -1880,6 +1979,7 @@ class PersistentLearner:
                 policy_masks,
                 value_targets,
                 ownership_targets,
+                short_term_targets,
             ) in stager.batches(specs):
                 with torch.autocast(
                     device_type=self._device.type,
@@ -1918,6 +2018,13 @@ class PersistentLearner:
                         loss = loss + config.ownership_weight * ownership_loss(
                             outputs[4], ownership_targets, present
                         )
+                    train_short_term = config.short_term_value_weight > 0.0
+                    if train_short_term:
+                        if len(outputs) < 8:
+                            raise RuntimeError("short-term value weight is set but the model has no short-term heads")
+                        loss = loss + config.short_term_value_weight * short_term_value_loss(
+                            outputs[6], short_term_targets
+                        )
                     # KataGo's one-batch-norm split: the normalized heads take
                     # most of the weight so they drive the trunk, while the
                     # inference heads above learn the same targets without
@@ -1937,6 +2044,10 @@ class PersistentLearner:
                         if len(outputs) >= 6 and train_ownership:
                             normed_loss = normed_loss + config.ownership_weight * ownership_loss(
                                 outputs[5], ownership_targets, present
+                            )
+                        if train_short_term:
+                            normed_loss = normed_loss + config.short_term_value_weight * short_term_value_loss(
+                                outputs[7], short_term_targets
                             )
                         loss = (
                             NORMED_HEAD_WEIGHT * normed_loss

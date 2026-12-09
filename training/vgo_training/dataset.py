@@ -17,6 +17,8 @@ import tempfile
 import numpy as np
 import torch
 
+from .short_term_value import shard_short_term_values
+
 
 MAGIC = b"VGODATA1"
 VERSION = 2
@@ -184,6 +186,10 @@ class RasterDataset:
     # normal path for a configured raster kind. `states` is then an empty view
     # kept for its dtype and channel count, exactly as after `_pack_states`.
     packed_states: "PackedStates | None" = None
+    # Short-term value targets, `[samples, len(HORIZONS)]`, mover-relative; NaN
+    # rows for games without recorded root values, None for a shard with no
+    # sidecar. See vgo_training/short_term_value.py.
+    short_term_values: "torch.Tensor | None" = None
 
     @property
     def samples(self) -> int:
@@ -230,6 +236,8 @@ class PreparedRasterDataset:
     # set, `ownerships` is an empty view, so `ownerships is None` still means
     # "this shard has no targets". See vgo_training/packed_policy.py.
     packed_ownership: "PackedOwnership | None" = None
+    # Carried from the raw dataset, as `ownerships` is.
+    short_term_values: "torch.Tensor | None" = None
 
     @property
     def samples(self) -> int:
@@ -1141,6 +1149,11 @@ def load_dataset(
             if (own := shard_ownership(path, plies, int(round((policy_size - 1) ** 0.5))))
             is None
             else torch.from_numpy(own)
+        ),
+        short_term_values=(
+            None
+            if (short := shard_short_term_values(path, plies)) is None
+            else torch.from_numpy(short)
         ),
         sparse=None if sparse_cells is None else SparsePolicy(
             indices=torch.from_numpy(sparse_cells["index"].astype(np.int64)),

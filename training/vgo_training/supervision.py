@@ -340,6 +340,7 @@ def prepare_policy_supervision(
         width=dataset.width,
         sources=dataset.sources,
         ownerships=getattr(dataset, "ownerships", None),
+        short_term_values=getattr(dataset, "short_term_values", None),
         # Already packed when the shard was rendered straight into packed
         # planes; `_pack_states` then sees this set and does nothing.
         packed_states=getattr(dataset, "packed_states", None),

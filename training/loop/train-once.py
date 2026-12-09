@@ -58,6 +58,12 @@ def main() -> None:
     parser.add_argument("--learning-rate", type=float, default=0.001)
     parser.add_argument("--value-weight", type=float, default=2.0)
     parser.add_argument("--ownership-weight", type=float, default=0.0)
+    parser.add_argument(
+        "--short-term-value-weight", type=float, default=0.0,
+        help="weight on each short-term value horizon's loss (6, 16 and 50 "
+        "plies of the game's own root values; see short_term_value.py). 0 "
+        "trains as before.",
+    )
     parser.add_argument("--model-width", type=int, default=96)
     parser.add_argument("--blocks", type=int, default=16)
     parser.add_argument(
@@ -158,6 +164,7 @@ def main() -> None:
         learning_rate=arguments.learning_rate,
         value_weight=arguments.value_weight,
         ownership_weight=arguments.ownership_weight,
+        short_term_value_weight=arguments.short_term_value_weight,
         model_width=arguments.model_width,
         blocks=arguments.blocks,
         raster_kind=arguments.raster_kind,
