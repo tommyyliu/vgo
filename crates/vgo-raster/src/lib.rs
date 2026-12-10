@@ -878,21 +878,41 @@ mod tests {
             RasterConfig::square_of(128, RasterKind::CompactRadius),
             &mut radius_only,
         );
-        assert_eq!(&data[..7 * pixels], &radius_only[..], "the first seven planes are compact-radius");
+        assert_eq!(
+            &data[..7 * pixels],
+            &radius_only[..],
+            "the first seven planes are compact-radius"
+        );
 
         let ours = &data[7 * pixels..8 * pixels];
         let theirs = &data[8 * pixels..9 * pixels];
-        assert!(ours.iter().chain(theirs).all(|v| *v == 0.0 || *v == 1.0), "binary, so they pack to bits");
+        assert!(
+            ours.iter().chain(theirs).all(|v| *v == 0.0 || *v == 1.0),
+            "binary, so they pack to bits"
+        );
         let lit = |p: &[f32]| p.iter().filter(|v| **v > 0.5).count();
         // One pair a side, the same length, so the same line.
         assert!(lit(ours) > 0, "the mover's connection must be painted");
-        assert_eq!(lit(ours), lit(theirs), "Black's third stone is too far to be connected");
+        assert_eq!(
+            lit(ours),
+            lit(theirs),
+            "Black's third stone is too far to be connected"
+        );
         let pixel = |x: f64, y: f64| (y * 128.0) as usize * 128 + (x * 128.0) as usize;
-        assert_eq!(ours[pixel(0.25, 0.25 + 2.0 * radius)], 0.0, "no line to the far stone");
-        assert_eq!(ours[pixel(0.25 + 1.25 * radius, 0.25)], 1.0, "the line runs between the pair");
+        assert_eq!(
+            ours[pixel(0.25, 0.25 + 2.0 * radius)],
+            0.0,
+            "no line to the far stone"
+        );
+        assert_eq!(
+            ours[pixel(0.25 + 1.25 * radius, 0.25)],
+            1.0,
+            "the line runs between the pair"
+        );
 
         // Mover-relative, like the stone planes: swapping the turn swaps them.
-        let flipped = Position::new(radius, position.stones().to_vec(), Color::White).with_komi(0.1);
+        let flipped =
+            Position::new(radius, position.stones().to_vec(), Color::White).with_komi(0.1);
         let mut other = vec![f32::NAN; config.channels() * pixels];
         super::rasterize_any_into(&flipped, config, &mut other);
         assert_eq!(&other[7 * pixels..8 * pixels], theirs);
