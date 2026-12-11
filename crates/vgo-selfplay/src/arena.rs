@@ -39,9 +39,11 @@ struct Arguments {
     /// both see the same positions, each rendered the way it was trained to read.
     #[arg(long, default_value = "semantic")]
     candidate_raster_kind: RasterKind,
-    /// Layout for every --opponent. Defaults to the candidate's.
+    /// Layout of the --opponent models: omit for the candidate's, give once for
+    /// all of them, or once per --opponent, in the same order, when the
+    /// opponents were trained on different layouts.
     #[arg(long)]
-    opponent_raster_kind: Option<RasterKind>,
+    opponent_raster_kind: Vec<RasterKind>,
     /// Input size for every --opponent. Defaults to --resolution. Like the
     /// layout, it is a property of each export, so a 128 and a 256 model can
     /// meet: each reads the same position rendered at its own size.
@@ -345,6 +347,11 @@ fn search_config(
 }
 
 fn validate_arguments(arguments: &Arguments) -> Result<(), &'static str> {
+    if !matches!(arguments.opponent_raster_kind.len(), 0 | 1)
+        && arguments.opponent_raster_kind.len() != arguments.opponent.len()
+    {
+        return Err("give --opponent-raster-kind once, or once per --opponent");
+    }
     if arguments.reuse_maximum_nodes == 0
         || arguments.reuse_maximum_mib == 0
         || arguments
@@ -620,6 +627,15 @@ fn wilson_interval(points: f64, games: usize) -> (f64, f64) {
     ((center - margin).max(0.0), (center + margin).min(1.0))
 }
 
+/// The layout of the `index`th --opponent, as --opponent-raster-kind gives it.
+fn opponent_raster_kind(arguments: &Arguments, index: usize) -> RasterKind {
+    match arguments.opponent_raster_kind.as_slice() {
+        [] => arguments.candidate_raster_kind,
+        [kind] => *kind,
+        kinds => kinds[index],
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments = Arc::new(Arguments::parse());
     if let Err(message) = validate_arguments(&arguments) {
@@ -644,9 +660,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|model| {
                 load_model(
                     model,
-                    arguments
-                        .opponent_raster_kind
-                        .unwrap_or(arguments.candidate_raster_kind),
+                    opponent_raster_kind(&arguments, index),
                     arguments
                         .opponent_resolution
                         .unwrap_or(arguments.resolution),
@@ -970,7 +984,52 @@ fn run_match(
 mod tests {
     use clap::Parser;
 
-    use super::{Arguments, search_config, validate_arguments, wilson_interval};
+    use super::{
+        Arguments, opponent_raster_kind, search_config, validate_arguments, wilson_interval,
+    };
+    use vgo_raster::RasterKind;
+
+    #[test]
+    fn opponent_layouts_default_broadcast_or_go_one_per_opponent() {
+        let parse = |extra: &[&str]| {
+            let mut words = vec![
+                "vgo-arena",
+                "--candidate",
+                "c.onnx",
+                "--candidate-raster-kind",
+                "compact-safe",
+                "--opponent",
+                "a.onnx",
+                "--opponent",
+                "b.onnx",
+            ];
+            words.extend_from_slice(extra);
+            Arguments::try_parse_from(words).expect("parses")
+        };
+        let none = parse(&[]);
+        assert!(validate_arguments(&none).is_ok());
+        assert_eq!(opponent_raster_kind(&none, 1), RasterKind::CompactSafe);
+        let one = parse(&["--opponent-raster-kind", "compact-radius"]);
+        assert!(validate_arguments(&one).is_ok());
+        assert_eq!(opponent_raster_kind(&one, 1), RasterKind::CompactRadius);
+        let each = parse(&[
+            "--opponent-raster-kind",
+            "compact-radius",
+            "--opponent-raster-kind",
+            "compact-safe",
+        ]);
+        assert!(validate_arguments(&each).is_ok());
+        assert_eq!(opponent_raster_kind(&each, 0), RasterKind::CompactRadius);
+        assert_eq!(opponent_raster_kind(&each, 1), RasterKind::CompactSafe);
+        let mut three = parse(&[
+            "--opponent-raster-kind",
+            "compact-radius",
+            "--opponent-raster-kind",
+            "compact-safe",
+        ]);
+        three.opponent.push("c.onnx".into());
+        assert!(validate_arguments(&three).is_err());
+    }
 
     #[test]
     fn empty_arena_interval_is_uninformative() {

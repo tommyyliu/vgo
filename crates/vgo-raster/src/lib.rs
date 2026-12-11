@@ -416,6 +416,18 @@ pub fn rasterize_compact_links_into(position: &Position, config: RasterConfig, d
 /// Sets every cell of `plane` whose centre is within one cell of the segment
 /// between two stone centres: a line one raster cell wide.
 fn paint_segment(plane: &mut [f32], config: RasterConfig, first: Stone, second: Stone) {
+    for_each_segment_pixel(config, first, second, |pixel| plane[pixel] = 1.0);
+}
+
+/// Calls `visit` with every pixel (row-major index) whose centre lies within one
+/// cell of the segment between the two stone centres: the line the link planes
+/// draw. One definition for the dense and the packed writers.
+pub(crate) fn for_each_segment_pixel(
+    config: RasterConfig,
+    first: Stone,
+    second: Stone,
+    mut visit: impl FnMut(usize),
+) {
     let half = 1.0 / config.width.min(config.height) as f64;
     let low_x = (first.x.min(second.x) - half) * config.width as f64;
     let high_x = (first.x.max(second.x) + half) * config.width as f64;
@@ -434,7 +446,7 @@ fn paint_segment(plane: &mut [f32], config: RasterConfig, first: Stone, second: 
                 vgo_core::Point::new(second.x, second.y),
             );
             if distance <= half {
-                plane[row * config.width + column] = 1.0;
+                visit(row * config.width + column);
             }
         }
     }

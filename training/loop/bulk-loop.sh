@@ -74,6 +74,12 @@ window="${VGO_WINDOW_SAMPLES:-450000}"
 # centre is illegal still snap to the nearest legal point inside them. 128 searches
 # 2-3.6x faster than 256 and scored 30-18 at equal time on the big board.
 resolution="${VGO_RESOLUTION:-128}"
+# Input planes, for generation, training and the candidate seat of rating
+# rounds. Every model the run trains reads this layout; rating opponents are
+# each loaded with the layout their export manifest records. compact-safe adds
+# the two safe link planes, which took value MSE 0.691 -> 0.618 (docs/FINDINGS.md);
+# a run switching to it starts from a parent widened by widen-checkpoint.py.
+raster_kind="${VGO_RASTER_KIND:-compact-radius}"
 # The net's shape. Early in a run generation speed matters more than play, so the
 # default is the lighter net from the loss screen: 37k positions/s in the generator
 # against 21k. Any net's games train any shape, so a later stage can restart with
@@ -336,7 +342,7 @@ start_generator () {
     --actors "$actors" --simulations "$budget" \
     --full-search-fraction "$search_fraction" --fast-simulations "$fast_simulations" \
     --telemetry-seconds "$telemetry_seconds" \
-    --resolution "$resolution" --policy-resolution 128 --raster-kind compact-radius \
+    --resolution "$resolution" --policy-resolution 128 --raster-kind "$raster_kind" \
     "${board_mix_flags[@]}" \
     --max-plies "$maximum_plies" --radius 0.05555555555555555 \
     --coarse-pool 16 --widening-coefficient 6.0 --maximum-candidates 321 \
@@ -505,7 +511,7 @@ for ((update = first_update; unlimited_updates || update < first_update + update
   ( cd "$root/training" && "$python" "$root/training/loop/train-once.py" \
       --games-root "$games" --window-samples "$window" \
       --output "$checkpoint" "${warm_flags[@]}" --prepared-cache "$output/prepared-cache" \
-      --raster-kind compact-radius --resolution "$resolution" \
+      --raster-kind "$raster_kind" --resolution "$resolution" \
       --model-width 64 --blocks 16 --context-attention-blocks "$context_attention_blocks" \
       "${shape_flags[@]}" \
       --attention-heads 8 --norm-groups 8 --norms-per-block "$norms_per_block" --precision bfloat16 \
@@ -634,7 +640,16 @@ for model in random.Random(int(sys.argv[2])).sample(pool, count):
       )
       [ -n "$reference" ] && chosen=("$reference" "${chosen[@]}")
       opponent_flags=()
-      for opponent in "${chosen[@]}"; do opponent_flags+=(--opponent "$opponent"); done
+      opponent_kind_flags=()
+      for opponent in "${chosen[@]}"; do
+        opponent_flags+=(--opponent "$opponent")
+        # Models from before a layout switch read their own planes. Exports
+        # without the field predate every layout but compact-radius.
+        opponent_kind_flags+=(--opponent-raster-kind "$("$python" -c "
+import json, sys
+print(json.load(open(sys.argv[1])).get('raster_kind') or 'compact-radius')
+" "$opponent.json")")
+      done
       echo "[loop] update $update: rating match against ${#chosen[@]} sampled models"
       printf '[loop]   %s\n' "${chosen[@]##*/}"
       # One line per board: units radius komi max-plies results-name.
@@ -651,7 +666,7 @@ for units in map(int, sys.argv[1:]):
       while read -r units board_radius board_komi board_plies results; do
         "$root/target/release/vgo-arena" \
           --candidate "$onnx" "${opponent_flags[@]}" \
-          --candidate-raster-kind compact-radius \
+          --candidate-raster-kind "$raster_kind" "${opponent_kind_flags[@]}" \
           --radius "$board_radius" --komi "$board_komi" \
           --policy-resolution 128 --resolution "$resolution" \
           --simulations "$anchor_simulations" --pairs "$anchor_pairs" \
