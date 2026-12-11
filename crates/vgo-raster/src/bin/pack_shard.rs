@@ -98,7 +98,8 @@ fn layout_for(channels: usize) -> Option<Layout> {
             scalar: &[4, 5, 6],
             continuous: &[2],
         }),
-        // compact-connected: compact-radius, then the two connection planes.
+        // compact-connected and compact-safe: compact-radius, then two binary
+        // line planes.
         9 => Some(Layout {
             binary: &[0, 1, 3, 7, 8],
             scalar: &[4, 5, 6],

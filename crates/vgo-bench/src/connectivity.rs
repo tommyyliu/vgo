@@ -125,12 +125,22 @@ fn main() {
             black_box(legacy_connectivity::connected_pairs(position));
         });
         eprintln!("{board:>8} legacy two-placement    {us:>10.1} us/position");
-        let config = RasterConfig::square_of(128, RasterKind::CompactRadius);
-        let mut data = vec![0.0f32; config.channels() * config.pixels()];
-        let cell = std::cell::RefCell::new(&mut data);
-        let us = time(budget, positions, arguments.warm, &|position| {
-            rasterize_any_into(position, config, &mut cell.borrow_mut());
-        });
-        eprintln!("{board:>8} raster compact-radius   {us:>10.1} us/position");
+        for kind in [
+            RasterKind::CompactRadius,
+            RasterKind::CompactSafe,
+            RasterKind::CompactLinks,
+            RasterKind::CompactConnected,
+        ] {
+            let config = RasterConfig::square_of(128, kind);
+            let mut data = vec![0.0f32; config.channels() * config.pixels()];
+            let cell = std::cell::RefCell::new(&mut data);
+            let us = time(budget, positions, arguments.warm, &|position| {
+                rasterize_any_into(position, config, &mut cell.borrow_mut());
+            });
+            eprintln!(
+                "{board:>8} raster {:<17} {us:>10.1} us/position",
+                kind.as_str()
+            );
+        }
     }
 }

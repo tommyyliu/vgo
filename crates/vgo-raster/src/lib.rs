@@ -72,6 +72,10 @@ pub const CONNECTION_PLANES: usize = 2;
 /// opponent's cuttable links. Safe is permanent or secure.
 pub const LINK_PLANES: usize = 4;
 
+/// Planes [`RasterKind::CompactSafe`] adds after [`COMPACT_RADIUS_CHANNELS`]: the
+/// safe link planes of [`LINK_PLANES`] alone, the mover's then the opponent's.
+pub const SAFE_LINK_PLANES: usize = 2;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ChannelScale {
     Unit,
@@ -171,6 +175,9 @@ pub enum RasterKind {
     /// ([`LINK_PLANES`]): every same-colour link, exactly classified as safe from
     /// a single placement or not.
     CompactLinks,
+    /// [`CompactRadius`](Self::CompactRadius) plus only the safe link planes
+    /// ([`SAFE_LINK_PLANES`]), to measure what the cuttable planes add.
+    CompactSafe,
 }
 
 impl RasterKind {
@@ -182,6 +189,7 @@ impl RasterKind {
             Self::CompactRadius => COMPACT_RADIUS_CHANNELS.len(),
             Self::CompactConnected => COMPACT_RADIUS_CHANNELS.len() + CONNECTION_PLANES,
             Self::CompactLinks => COMPACT_RADIUS_CHANNELS.len() + LINK_PLANES,
+            Self::CompactSafe => COMPACT_RADIUS_CHANNELS.len() + SAFE_LINK_PLANES,
         }
     }
 
@@ -193,9 +201,10 @@ impl RasterKind {
         match self {
             Self::Semantic => &[],
             Self::Compact => &COMPACT_CHANNELS,
-            Self::CompactRadius | Self::CompactConnected | Self::CompactLinks => {
-                &COMPACT_RADIUS_CHANNELS
-            }
+            Self::CompactRadius
+            | Self::CompactConnected
+            | Self::CompactLinks
+            | Self::CompactSafe => &COMPACT_RADIUS_CHANNELS,
         }
     }
 
@@ -207,6 +216,7 @@ impl RasterKind {
             Self::CompactRadius => "compact-radius",
             Self::CompactConnected => "compact-connected",
             Self::CompactLinks => "compact-links",
+            Self::CompactSafe => "compact-safe",
         }
     }
 }
@@ -221,6 +231,7 @@ impl std::str::FromStr for RasterKind {
             "compact-radius" => Ok(Self::CompactRadius),
             "compact-connected" => Ok(Self::CompactConnected),
             "compact-links" => Ok(Self::CompactLinks),
+            "compact-safe" => Ok(Self::CompactSafe),
             _ => Err(format!("unsupported raster kind: {value}")),
         }
     }
@@ -327,7 +338,9 @@ pub fn rasterize_any_into(position: &Position, config: RasterConfig, data: &mut 
         RasterKind::Compact => rasterize_compact_into(position, config, data),
         RasterKind::CompactRadius => rasterize_compact_radius_into(position, config, data),
         RasterKind::CompactConnected => rasterize_compact_connected_into(position, config, data),
-        RasterKind::CompactLinks => rasterize_compact_links_into(position, config, data),
+        RasterKind::CompactLinks | RasterKind::CompactSafe => {
+            rasterize_compact_links_into(position, config, data);
+        }
     }
 }
 
@@ -368,8 +381,8 @@ pub fn rasterize_compact_connected_into(
     connections_into(position, config, planes);
 }
 
-/// Writes [`RasterKind::CompactLinks`]: the compact-radius planes, then the four
-/// link planes.
+/// Writes [`RasterKind::CompactLinks`] or [`RasterKind::CompactSafe`]: the
+/// compact-radius planes, then the four link planes or only the two safe ones.
 pub fn rasterize_compact_links_into(position: &Position, config: RasterConfig, data: &mut [f32]) {
     let pixels = config.pixels();
     assert_eq!(data.len(), config.channels() * pixels);
@@ -382,10 +395,20 @@ pub fn rasterize_compact_links_into(position: &Position, config: RasterConfig, d
     planes.fill(0.0);
     let stones = position.stones();
     let mover = position.to_move();
+    let safe_only = config.kind == RasterKind::CompactSafe;
     for link in vgo_core::links(position) {
-        let side = if stones[link.a].color == mover { 0 } else { 2 };
-        let cut = usize::from(link.kind == vgo_core::LinkKind::Cuttable);
-        let plane = &mut planes[(side + cut) * pixels..(side + cut + 1) * pixels];
+        let cut = link.kind == vgo_core::LinkKind::Cuttable;
+        if safe_only && cut {
+            continue;
+        }
+        let ours = stones[link.a].color == mover;
+        let index = match (safe_only, ours) {
+            (true, true) => 0,
+            (true, false) => 1,
+            (false, true) => usize::from(cut),
+            (false, false) => 2 + usize::from(cut),
+        };
+        let plane = &mut planes[index * pixels..(index + 1) * pixels];
         paint_segment(plane, config, stones[link.a], stones[link.b]);
     }
 }
@@ -954,6 +977,18 @@ mod tests {
             0.0,
             "white has no cuttable link"
         );
+
+        let safe_config = RasterConfig::square_of(128, RasterKind::CompactSafe);
+        assert_eq!(safe_config.channels(), 9);
+        let mut safe = vec![f32::NAN; safe_config.channels() * pixels];
+        super::rasterize_any_into(&position, safe_config, &mut safe);
+        assert_eq!(&safe[..7 * pixels], &data[..7 * pixels]);
+        assert_eq!(
+            plane(&safe, 0),
+            plane(&data, 0),
+            "compact-safe keeps our safe links"
+        );
+        assert_eq!(plane(&safe, 1), plane(&data, 2), "and their safe links");
 
         let flipped =
             Position::new(radius, position.stones().to_vec(), Color::White).with_komi(0.1);
