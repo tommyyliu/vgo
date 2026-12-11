@@ -210,6 +210,497 @@ pub fn connected_pairs(position: &Position) -> Vec<(usize, usize)> {
     pairs
 }
 
+/// The pair-by-pair algorithm [`connected_pairs`] must agree with exactly: every
+/// same-colour pair within reach, each through [`pair_cut`] on the whole board.
+///
+/// Kept as the definition of the answer, for tests and benchmarks to compare a
+/// faster form against. Not for use in a hot path.
+#[doc(hidden)]
+#[must_use]
+pub fn connected_pairs_reference(position: &Position) -> Vec<(usize, usize)> {
+    let stones = position.stones();
+    let reach = MAX_PAIR_CUT_DISTANCE * position.radius();
+    let mut pairs = Vec::new();
+    for a in 0..stones.len() {
+        for b in (a + 1)..stones.len() {
+            if stones[a].color != stones[b].color {
+                continue;
+            }
+            if length(stones[a].x - stones[b].x, stones[a].y - stones[b].y) > reach {
+                continue;
+            }
+            if pair_cut(position, a, b) == Some(CutKind::Connected) {
+                pairs.push((a, b));
+            }
+        }
+    }
+    pairs
+}
+
+/// Experiment: [`connected_pairs`] with both placements answered from a legal
+/// index -- the position's own for the first, extended by that one stone for
+/// the second -- instead of enumerating the board's vertices per call.
+#[doc(hidden)]
+#[must_use]
+pub fn connected_pairs_indexed(position: &Position) -> Vec<(usize, usize)> {
+    let stones = position.stones();
+    let radius = position.radius();
+    let reach = MAX_PAIR_CUT_DISTANCE * radius;
+    let base = position.legal_index();
+    let mut pairs = Vec::new();
+    for a in 0..stones.len() {
+        for b in (a + 1)..stones.len() {
+            let (first, second) = (stones[a], stones[b]);
+            if first.color != second.color {
+                continue;
+            }
+            let separation = length(first.x - second.x, first.y - second.y);
+            if separation > reach {
+                continue;
+            }
+            if separation < SAFE_PAIR_DISTANCE * radius {
+                pairs.push((a, b));
+                continue;
+            }
+            let midpoint = Point::new((first.x + second.x) / 2.0, (first.y + second.y) / 2.0);
+            let enemy = first.color.other();
+            let one = crate::nearest_legal_placement_indexed(position, midpoint, base);
+            if !one.legal {
+                pairs.push((a, b));
+                continue;
+            }
+            let mut with = stones.to_vec();
+            with.push(Stone::new(one.point.x, one.point.y, enemy));
+            let mut probe = position.with_stones(with);
+            probe.link_parent_index(std::sync::Arc::clone(base));
+            let two = crate::nearest_legal_placement_indexed(&probe, midpoint, probe.legal_index());
+            if two.legal {
+                let mut with = probe.stones().to_vec();
+                with.push(Stone::new(two.point.x, two.point.y, enemy));
+                probe = probe.with_stones(with);
+            }
+            if shares_a_boundary(&probe, first, second) {
+                pairs.push((a, b));
+            }
+        }
+    }
+    pairs
+}
+
+/// Experiment: [`connected_pairs`] placing both cutting stones against only the
+/// stones within `window` radii of the midpoint, falling back to the indexed
+/// form when a placement lands too far out for that to be exact.
+///
+/// The local legal set contains the board's, so a local answer that is legal on
+/// the board is the board's answer. It is, when it lands within `window - 2`
+/// radii: every stone close enough to make it illegal was in the window.
+#[doc(hidden)]
+#[must_use]
+pub fn connected_pairs_local(position: &Position, window: f64) -> Vec<(usize, usize)> {
+    let stones = position.stones();
+    let radius = position.radius();
+    let reach = MAX_PAIR_CUT_DISTANCE * radius;
+    let gather = window * radius;
+    let trusted = (window - 2.0) * radius;
+    let mut base = None;
+    let mut pairs = Vec::new();
+    let mut local: Vec<Stone> = Vec::with_capacity(64);
+    for a in 0..stones.len() {
+        for b in (a + 1)..stones.len() {
+            let (first, second) = (stones[a], stones[b]);
+            if first.color != second.color {
+                continue;
+            }
+            let separation = length(first.x - second.x, first.y - second.y);
+            if separation > reach {
+                continue;
+            }
+            if separation < SAFE_PAIR_DISTANCE * radius {
+                pairs.push((a, b));
+                continue;
+            }
+            let midpoint = Point::new((first.x + second.x) / 2.0, (first.y + second.y) / 2.0);
+            let enemy = first.color.other();
+            local.clear();
+            local.extend(
+                stones
+                    .iter()
+                    .copied()
+                    .filter(|stone| length(stone.x - midpoint.x, stone.y - midpoint.y) <= gather),
+            );
+            let mut cuts: Vec<Stone> = Vec::with_capacity(2);
+            let mut exact = true;
+            for _ in 0..2 {
+                let probe = position.with_stones(local.clone());
+                let nearest = crate::nearest_legal_placement(&probe, midpoint);
+                if !nearest.legal
+                    || length(nearest.point.x - midpoint.x, nearest.point.y - midpoint.y) > trusted
+                {
+                    exact = false;
+                    break;
+                }
+                let cut = Stone::new(nearest.point.x, nearest.point.y, enemy);
+                local.push(cut);
+                cuts.push(cut);
+            }
+            let connected = if exact {
+                let mut with = stones.to_vec();
+                with.extend_from_slice(&cuts);
+                shares_a_boundary(&position.with_stones(with), first, second)
+            } else {
+                let base =
+                    base.get_or_insert_with(|| std::sync::Arc::clone(position.legal_index()));
+                pair_connected_indexed(position, base, a, b)
+            };
+            if connected {
+                pairs.push((a, b));
+            }
+        }
+    }
+    pairs
+}
+
+fn pair_connected_indexed(
+    position: &Position,
+    base: &std::sync::Arc<crate::LegalSetIndex>,
+    a: usize,
+    b: usize,
+) -> bool {
+    let stones = position.stones();
+    let (first, second) = (stones[a], stones[b]);
+    let midpoint = Point::new((first.x + second.x) / 2.0, (first.y + second.y) / 2.0);
+    let enemy = first.color.other();
+    let one = crate::nearest_legal_placement_indexed(position, midpoint, base);
+    if !one.legal {
+        return true;
+    }
+    let mut with = stones.to_vec();
+    with.push(Stone::new(one.point.x, one.point.y, enemy));
+    let mut probe = position.with_stones(with);
+    probe.link_parent_index(std::sync::Arc::clone(base));
+    let two = crate::nearest_legal_placement_indexed(&probe, midpoint, probe.legal_index());
+    if two.legal {
+        let mut with = probe.stones().to_vec();
+        with.push(Stone::new(two.point.x, two.point.y, enemy));
+        probe = probe.with_stones(with);
+    }
+    shares_a_boundary(&probe, first, second)
+}
+
+/// TEMPORARY: stage timings of the indexed form, in seconds: base index, first
+/// placements, probe and extended index, second placements, boundary tests.
+#[doc(hidden)]
+#[must_use]
+pub fn indexed_stage_times(position: &Position) -> [f64; 5] {
+    use std::time::Instant;
+    let mut t = [0.0; 5];
+    let stones = position.stones();
+    let radius = position.radius();
+    let clock = Instant::now();
+    let base = std::sync::Arc::clone(position.legal_index());
+    t[0] += clock.elapsed().as_secs_f64();
+    for a in 0..stones.len() {
+        for b in (a + 1)..stones.len() {
+            let (first, second) = (stones[a], stones[b]);
+            if first.color != second.color {
+                continue;
+            }
+            let separation = length(first.x - second.x, first.y - second.y);
+            if separation > MAX_PAIR_CUT_DISTANCE * radius
+                || separation < SAFE_PAIR_DISTANCE * radius
+            {
+                continue;
+            }
+            let midpoint = Point::new((first.x + second.x) / 2.0, (first.y + second.y) / 2.0);
+            let enemy = first.color.other();
+            let clock = Instant::now();
+            let one = crate::nearest_legal_placement_indexed(position, midpoint, &base);
+            t[1] += clock.elapsed().as_secs_f64();
+            if !one.legal {
+                continue;
+            }
+            let clock = Instant::now();
+            let mut with = stones.to_vec();
+            with.push(Stone::new(one.point.x, one.point.y, enemy));
+            let mut probe = position.with_stones(with);
+            probe.link_parent_index(std::sync::Arc::clone(&base));
+            let index = std::sync::Arc::clone(probe.legal_index());
+            t[2] += clock.elapsed().as_secs_f64();
+            let clock = Instant::now();
+            let two = crate::nearest_legal_placement_indexed(&probe, midpoint, &index);
+            t[3] += clock.elapsed().as_secs_f64();
+            let clock = Instant::now();
+            if two.legal {
+                let mut with = probe.stones().to_vec();
+                with.push(Stone::new(two.point.x, two.point.y, enemy));
+                probe = probe.with_stones(with);
+            }
+            std::hint::black_box(shares_a_boundary(&probe, first, second));
+            t[4] += clock.elapsed().as_secs_f64();
+        }
+    }
+    t
+}
+
+/// Experiment: [`connected_pairs_indexed`] with each placement searched only
+/// within `window` radii of the midpoint first, the full search only when
+/// nothing legal is that close, and the boundary test run without copying.
+#[doc(hidden)]
+#[must_use]
+pub fn connected_pairs_within(position: &Position, window: f64) -> Vec<(usize, usize)> {
+    let stones = position.stones();
+    let radius = position.radius();
+    let reach = MAX_PAIR_CUT_DISTANCE * radius;
+    let near = window * radius;
+    let base = position.legal_index();
+    let nearest = |probe: &Position, index: &crate::LegalSetIndex, point: Point| {
+        let bounded = crate::nearest_legal_placement_indexed_within(probe, point, index, near);
+        if bounded.legal && length(bounded.point.x - point.x, bounded.point.y - point.y) <= near {
+            bounded
+        } else {
+            crate::nearest_legal_placement_indexed(probe, point, index)
+        }
+    };
+    let mut pairs = Vec::new();
+    for a in 0..stones.len() {
+        for b in (a + 1)..stones.len() {
+            let (first, second) = (stones[a], stones[b]);
+            if first.color != second.color {
+                continue;
+            }
+            let separation = length(first.x - second.x, first.y - second.y);
+            if separation > reach {
+                continue;
+            }
+            if separation < SAFE_PAIR_DISTANCE * radius {
+                pairs.push((a, b));
+                continue;
+            }
+            let midpoint = Point::new((first.x + second.x) / 2.0, (first.y + second.y) / 2.0);
+            let enemy = first.color.other();
+            let one = nearest(position, base, midpoint);
+            if !one.legal {
+                pairs.push((a, b));
+                continue;
+            }
+            let cut = Stone::new(one.point.x, one.point.y, enemy);
+            let mut with = stones.to_vec();
+            with.push(cut);
+            let mut probe = position.with_stones(with);
+            probe.link_parent_index(std::sync::Arc::clone(base));
+            let two = nearest(&probe, probe.legal_index(), midpoint);
+            let cuts = if two.legal {
+                vec![cut, Stone::new(two.point.x, two.point.y, enemy)]
+            } else {
+                vec![cut]
+            };
+            if shares_a_boundary_among(stones, &cuts, first, second) {
+                pairs.push((a, b));
+            }
+        }
+    }
+    pairs
+}
+
+/// [`shares_a_boundary`] over `stones` and `extra`, without building a position.
+fn shares_a_boundary_among(stones: &[Stone], extra: &[Stone], a: Stone, b: Stone) -> bool {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let span = length(dx, dy);
+    if span <= 0.0 {
+        return false;
+    }
+    let midpoint = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    let (ux, uy) = (-dy / span, dx / span);
+    fn clip(low: &mut f64, high: &mut f64, slope: f64, bound: f64) {
+        if slope.abs() < 1.0e-15 {
+            if bound < 0.0 {
+                *low = 1.0;
+                *high = 0.0;
+            }
+        } else if slope > 0.0 {
+            *high = high.min(bound / slope);
+        } else {
+            *low = low.max(bound / slope);
+        }
+    }
+    let (mut low, mut high) = (f64::NEG_INFINITY, f64::INFINITY);
+    clip(&mut low, &mut high, ux, 1.0 - midpoint.x);
+    clip(&mut low, &mut high, -ux, midpoint.x);
+    clip(&mut low, &mut high, uy, 1.0 - midpoint.y);
+    clip(&mut low, &mut high, -uy, midpoint.y);
+    let square = |p: f64, q: f64| p * p + q * q;
+    for other in stones.iter().chain(extra) {
+        let same = (other.x - a.x).abs() < f64::EPSILON && (other.y - a.y).abs() < f64::EPSILON;
+        let twin = (other.x - b.x).abs() < f64::EPSILON && (other.y - b.y).abs() < f64::EPSILON;
+        if same || twin {
+            continue;
+        }
+        let (cx, cy) = (other.x - a.x, other.y - a.y);
+        let bound =
+            square(other.x, other.y) - square(a.x, a.y) - 2.0 * (midpoint.x * cx + midpoint.y * cy);
+        clip(&mut low, &mut high, 2.0 * (ux * cx + uy * cy), bound);
+        if low >= high {
+            return false;
+        }
+    }
+    high - low > crate::COORDINATE_EPSILON
+}
+
+/// The stretch of `a` and `b`'s bisector they own among `stones` and `extra`,
+/// as its midpoint-relative ends along the bisector's unit vector `u`, or `None`
+/// when it has no length.
+fn shared_interval(
+    stones: &[Stone],
+    extra: &[Stone],
+    a: Stone,
+    b: Stone,
+) -> Option<(f64, f64, (f64, f64))> {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let span = length(dx, dy);
+    if span <= 0.0 {
+        return None;
+    }
+    let midpoint = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    let (ux, uy) = (-dy / span, dx / span);
+    fn clip(low: &mut f64, high: &mut f64, slope: f64, bound: f64) {
+        if slope.abs() < 1.0e-15 {
+            if bound < 0.0 {
+                *low = 1.0;
+                *high = 0.0;
+            }
+        } else if slope > 0.0 {
+            *high = high.min(bound / slope);
+        } else {
+            *low = low.max(bound / slope);
+        }
+    }
+    let (mut low, mut high) = (f64::NEG_INFINITY, f64::INFINITY);
+    clip(&mut low, &mut high, ux, 1.0 - midpoint.x);
+    clip(&mut low, &mut high, -ux, midpoint.x);
+    clip(&mut low, &mut high, uy, 1.0 - midpoint.y);
+    clip(&mut low, &mut high, -uy, midpoint.y);
+    let square = |p: f64, q: f64| p * p + q * q;
+    for other in stones.iter().chain(extra) {
+        let same = (other.x - a.x).abs() < f64::EPSILON && (other.y - a.y).abs() < f64::EPSILON;
+        let twin = (other.x - b.x).abs() < f64::EPSILON && (other.y - b.y).abs() < f64::EPSILON;
+        if same || twin {
+            continue;
+        }
+        let (cx, cy) = (other.x - a.x, other.y - a.y);
+        let bound =
+            square(other.x, other.y) - square(a.x, a.y) - 2.0 * (midpoint.x * cx + midpoint.y * cy);
+        clip(&mut low, &mut high, 2.0 * (ux * cx + uy * cy), bound);
+        if low >= high {
+            return None;
+        }
+    }
+    (high - low > crate::COORDINATE_EPSILON).then_some((low, high, (ux, uy)))
+}
+
+/// Experiment: [`connected_pairs_within`], skipping a placement that lands too
+/// far from the pair to clip the bisector stretch they share.
+///
+/// A stone at `p` takes the point `x` of that stretch only if `|x-p| < |x-a|`,
+/// so a stone further than `max |x-m| + max |x-a|` from the midpoint `m` takes
+/// none of it. The second placement lands no nearer than the first, since one
+/// more stone only shrinks the legal set; so when nothing legal is that close,
+/// neither placement can cut, and when only the second is too far, the first
+/// alone decides.
+#[doc(hidden)]
+#[must_use]
+pub fn connected_pairs_reach(position: &Position) -> Vec<(usize, usize)> {
+    connected_pairs_reach_counted(position, &mut [0; 4])
+}
+
+/// TEMPORARY: [`connected_pairs_reach`], counting the in-band pairs settled as
+/// not adjacent, with nothing legal in reach, by one placement, and by two.
+const SHORT_CIRCUIT_AFTER_FIRST: bool = true;
+
+#[doc(hidden)]
+pub fn connected_pairs_reach_counted(
+    position: &Position,
+    counts: &mut [usize; 4],
+) -> Vec<(usize, usize)> {
+    let stones = position.stones();
+    let radius = position.radius();
+    let reach = MAX_PAIR_CUT_DISTANCE * radius;
+    let base = position.legal_index();
+    let mut anywhere: Option<bool> = None;
+    let nearest = |probe: &Position, index: &crate::LegalSetIndex, point: Point, near: f64| {
+        let bounded = crate::nearest_legal_placement_indexed_within(probe, point, index, near);
+        if bounded.legal && length(bounded.point.x - point.x, bounded.point.y - point.y) <= near {
+            bounded
+        } else {
+            crate::nearest_legal_placement_indexed(probe, point, index)
+        }
+    };
+    let mut pairs = Vec::new();
+    for a in 0..stones.len() {
+        for b in (a + 1)..stones.len() {
+            let (first, second) = (stones[a], stones[b]);
+            if first.color != second.color {
+                continue;
+            }
+            let separation = length(first.x - second.x, first.y - second.y);
+            if separation > reach {
+                continue;
+            }
+            if separation < SAFE_PAIR_DISTANCE * radius {
+                pairs.push((a, b));
+                continue;
+            }
+            let midpoint = Point::new((first.x + second.x) / 2.0, (first.y + second.y) / 2.0);
+            let Some((low, high, (ux, uy))) = shared_interval(stones, &[], first, second) else {
+                // Not adjacent now, so any cut stands -- unless there is nowhere
+                // at all to put one, which the reference calls connected.
+                counts[0] += 1;
+                let any = *anywhere.get_or_insert_with(|| {
+                    crate::nearest_legal_placement_indexed(position, midpoint, base).legal
+                });
+                if !any {
+                    pairs.push((a, b));
+                }
+                continue;
+            };
+            let end = |t: f64| length(midpoint.x + t * ux - first.x, midpoint.y + t * uy - first.y);
+            let threat = low.abs().max(high.abs()) + end(low).max(end(high));
+            let threat = threat * (1.0 + 1.0e-9) + 1.0e-12;
+            if crate::no_legal_point_closer_than_indexed(position, midpoint, threat, base) {
+                counts[1] += 1;
+                pairs.push((a, b));
+                continue;
+            }
+            let enemy = first.color.other();
+            let one = nearest(position, base, midpoint, threat);
+            let cut = Stone::new(one.point.x, one.point.y, enemy);
+            // One stone already took the whole stretch: a second only shrinks it.
+            if SHORT_CIRCUIT_AFTER_FIRST && shared_interval(stones, &[cut], first, second).is_none()
+            {
+                counts[2] += 1;
+                continue;
+            }
+            let mut with = stones.to_vec();
+            with.push(cut);
+            let mut probe = position.with_stones(with);
+            probe.link_parent_index(std::sync::Arc::clone(base));
+            let index = probe.legal_index();
+            let cuts = if crate::no_legal_point_closer_than_indexed(&probe, midpoint, threat, index)
+            {
+                counts[2] += 1;
+                vec![cut]
+            } else {
+                counts[3] += 1;
+                let two = nearest(&probe, index, midpoint, threat);
+                vec![cut, Stone::new(two.point.x, two.point.y, enemy)]
+            };
+            if shared_interval(stones, &cuts, first, second).is_some() {
+                pairs.push((a, b));
+            }
+        }
+    }
+    pairs
+}
+
 /// The colour of a connected pair, for a caller painting them.
 #[must_use]
 pub fn pair_color(position: &Position, pair: (usize, usize)) -> Color {

@@ -29,3 +29,7 @@ path = "src/bench.rs"
 [[bin]]
 name = "vgo-verify"
 path = "src/verify.rs"
+
+[[bin]]
+name = "vgo-connectivity"
+path = "src/connectivity.rs"
