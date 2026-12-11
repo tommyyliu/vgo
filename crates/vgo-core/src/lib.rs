@@ -11,9 +11,7 @@ mod voronoi;
 
 pub use analysis::{Analysis, Outcome, Score, Settlement};
 pub use connectivity::{
-    CutKind, MAX_PAIR_CUT_DISTANCE, SAFE_PAIR_DISTANCE, connected_pairs, connected_pairs_indexed,
-    connected_pairs_local, connected_pairs_reach, connected_pairs_reach_counted,
-    connected_pairs_reference, connected_pairs_within, indexed_stage_times, pair_color, pair_cut,
+    Link, LinkDetail, LinkKind, legacy as legacy_connectivity, link_color, link_detail, links,
 };
 pub use game::{GameEvent, MoveError, MoveResult, pass, place};
 pub use legal_set::{

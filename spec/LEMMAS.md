@@ -15,7 +15,7 @@ Every lemma has a status. **Proved** has a complete written proof.
 game comparisons can refute a lemma, and they never change its status to Proved.
 None of these proofs has been machine-checked; see [`lean/`](lean/README.md).
 
-A1 to A17 have status Proved, for a valid position in exact arithmetic. The E and N
+A1 to A20 have status Proved, for a valid position in exact arithmetic. The E and N
 lemmas follow them, and the [open problems](#open-problems) are at the end.
 
 ## A1. A stone's disk lies inside its cell
@@ -352,9 +352,141 @@ Consequences:
   is always safe; and `t_c >= ||c-s||/2` by the triangle inequality, so visiting
   candidates in increasing distance from `s` permits an exact early stop.
 
+## A18. A placement takes a half-line of a shared edge
+
+Fix two distinct stones `i`, `j`. Write `m = (i+j)/2`, `h = ||j-i||/2`, `u` a unit
+vector perpendicular to `j-i`, and for any point `p`
+
+```text
+w(p) = u.(p-m)              (signed offset from the line through i and j)
+k(p) = ||p-m||^2 - h^2      (negative exactly inside the circle on diameter ij)
+c(s) = m + s u,   rho(s)^2 = h^2 + s^2 = ||c(s)-i||^2 = ||c(s)-j||^2.
+```
+
+Every point equidistant from `i` and `j` is some `c(s)`. Say `p` **takes** `c(s)`
+when `||c(s)-p|| < rho(s)`, the strict inequality of FORMAL section 4.
+
+**Claim.** The set of `s` with `p` taking `c(s)` is
+
+```text
+(tau(p), +inf)    when w(p) > 0
+(-inf, tau(p))    when w(p) < 0,       tau(p) = k(p) / (2 w(p))
+all of R or empty when w(p) = 0, according as k(p) < 0 or not.
+```
+
+`w(p) = 0` with `k(p) < 0` is exactly `p` on the open segment between `i` and `j`.
+
+**Proof.** `||c(s)-p||^2 - rho(s)^2 = ||m-p||^2 + 2s u.(m-p) + s^2 - h^2 - s^2
+= k(p) - 2s w(p)`. The `s^2` terms cancel, so `p` takes `c(s)` exactly when
+`k(p) < 2s w(p)`, which is linear in `s`. Dividing by `w(p)` gives the three cases.
+
+Equivalently, `p` takes `c(s)` exactly when `p` lies in the open disk `D(s)` of
+radius `rho(s)` about `c(s)`. Every such disk passes through `i` and `j`, and
+`tau(p)` is the `s` of the circle through `i`, `j` and `p`.
+
+## A19. The extreme thresholds are attained at legal vertices
+
+**Claim.** Let `L = L(S)` and suppose `L` meets no point of the segment `[i,j]`. If
+`L+ = { p in L : w(p) > 0 }` is nonempty, then `inf over L+ of tau` is attained,
+and attained at a vertex of `L`: an inset corner, a circle-edge intersection or a
+circle-circle intersection (A6 item 3). Symmetrically `sup over L- of tau`, with
+`L- = { p in L : w(p) < 0 }`.
+
+**Proof.** *Attained.* On the line `w = 0`, `k` is positive off the closed
+segment `[i,j]`. A sequence in `L+` with `w -> 0` has, `L` being closed, a limit
+point `q` in `L` with `w(q) = 0`, and `q` is off the segment by hypothesis, so
+`k(q) > 0` and `tau -> +inf` along it. A minimising sequence therefore stays in
+`{ w >= delta } intersect L` for some `delta > 0`, a compact set on which `tau` is
+continuous, so the infimum is attained, at `p*` say, with `s0 = tau(p*)`.
+
+*Not interior.* `grad tau = (2(p-m) w - k u) / (2 w^2)`. It vanishes only if
+`p - m` is parallel to `u`, that is `p - m = w u`, and then `2w^2 = k = w^2 - h^2`,
+which is impossible. So `p*` is on the boundary of `L`.
+
+*Not inside a circle arc.* Suppose `p*` is in the relative interior of an arc of
+an exclusion circle `C(o,2r)`, where `L` is locally the outside of the open disk
+`B(o,2r)`. For `w > 0`, `tau(q) < s0` exactly when `q` is in `D(s0)`. Minimality
+makes `D(s0)` meet no point of `L` near `p*`, so near `p*` the disk `D(s0)` lies in
+`B(o,2r)`, and `p*` is on both circles. The two circles are then internally tangent
+at `p*` with `D(s0)` inside, so the closure of `D(s0)` lies in the closed disk of
+radius `2r` about `o`. Since `i` is on the circle of `D(s0)`, `||i-o|| <= 2r`.
+
+- `o = i`: a circle through `i` inside `B(i,2r)` and tangent to its boundary is
+  the circle on a diameter `[i, p*]` with `||p*-i|| = 2r`, so `rho = r`, hence
+  `h <= r`, so `h = r` (stones are `2r` apart at least) and `p* = j`. But `j` is
+  not legal. The same holds for `o = j`.
+- `o` another stone: separation gives `||i-o|| = 2r`, so `i` lies on both
+  circles. Distinct internally tangent circles meet only at `p*`, so `i = p*`,
+  which is not legal. Otherwise the two circles coincide, `tau` is constant on the
+  arc, and the arc is not the whole circle, since `B(i,2r)` covers the part of it
+  near `i`. Its endpoints are vertices of `L` with the same `tau = s0`.
+
+*Not inside an inset edge.* There `L` is locally a closed half-plane `H`.
+Minimality puts `D(s0)` locally outside `H`, so a disk tangent to the edge line at
+`p*` lies entirely outside the interior of `H`. Then `i`, on its circle and inside
+the inset, is on the line, and the line meets that circle only at `p*`. So
+`i = p*`, which is not legal.
+
+So `p*` is a junction of two or more constraints, which is a vertex of `L`, or the
+minimum is also attained at one. The case of `L-` follows by replacing `u` with
+`-u`.
+
+## A20. Settled and one-move-cuttable stretches of a shared edge
+
+Let `i`, `j` be same-coloured stones whose cells share the edge
+`E = { c(s) : sA <= s <= sB }` with `sA < sB`. Let `V` be the legal vertices of `L`,
+and set
+
+```text
+sigma+ = min { tau(v) : v in V, w(v) > 0 }    (+inf if there is none)
+sigma- = max { tau(v) : v in V, w(v) < 0 }    (-inf if there is none).
+```
+
+**Claim.**
+
+1. If `L` meets the open segment `(i,j)`, no point of `E` is settled, and one
+   placement there takes all of `E`.
+2. Otherwise the settled points of `E` (A8's `Z`) are exactly
+   `{ c(s) : max(sA, sigma-) <= s <= min(sB, sigma+) }`.
+3. Otherwise a single legal placement leaves `i` and `j` sharing no edge of positive
+   length exactly when `sigma+ <= sA` or `sigma- >= sB`.
+
+**Proof.** Every point of `E` lies in both cells, so `d_S(c(s)) = rho(s)`, and `c(s)`
+is settled exactly when no legal `p` takes it. In case 1 a legal point on the open
+segment takes every `c(s)` by A18. Otherwise, by A18 the taken parameters are a union
+of open half-lines `(tau(p), +inf)` over `p` in `L+` and `(-inf, tau(p))` over `p` in
+`L-`. Its complement is `{ s <= inf over L+ of tau } intersect { s >= sup over L- of tau }`,
+and A19 replaces those extremes with `sigma+` and `sigma-`. Points of `L` with
+`w = 0` are off the segment, so they take nothing.
+
+For 3, placing `p` adds the stone `p` and nothing else, so cells `i` and `j` keep
+exactly the points of `E` that `p` does not take, apart from measure-zero ties. `p`
+removes all but a measure-zero part of `E` exactly when its half-line covers the
+open interval `(sA, sB)`. For `w(p) > 0` that is `tau(p) <= sA`, and for `w(p) < 0` it
+is `tau(p) >= sB`. Such a `p` exists exactly when `sigma+ <= sA` or `sigma- >= sB`,
+because both extremes are attained (A19).
+
+Consequences:
+
+- **Permanent.** Suppose a stretch of `E` of positive length is settled. Every
+  placement is a legal centre and cannot take a settled point. So after any sequence
+  of placements, each such point is still equidistant from `i` and `j` with no stone
+  closer, and is still on their shared edge. A8 says only removal can undo that, and
+  removal happens only by capture.
+- **Only vertices are needed.** Only a vertex with `tau(v) < sB` and `w > 0`, that
+  is one inside `D(sB)`, or with `tau(v) > sA` and `w < 0`, inside `D(sA)`, can move
+  either decision. So a bounded query over the indexed vertices suffices, and no
+  sampling or search is involved.
+- **Two stones alone, far from the walls.** The `w > 0` vertex is the intersection of the two
+  exclusion circles, at `w = sqrt(4r^2 - h^2)`, with
+  `k = 4r^2 - 2h^2`. So `sigma+ > 0 > sigma-`, and a settled stretch
+  about `m` exists, exactly when `||i-j|| = 2h < 2 sqrt(2) r`.
+- **Captures ignored.** Part 3 is geometric. A cutting stone that would itself be
+  captured, or that captures something, still counts as a cut.
+
 ## Numerical policy
 
-The claims A1 to A17 use exact arithmetic. JavaScript `Number` arithmetic does not
+The claims A1 to A20 use exact arithmetic. JavaScript `Number` arithmetic does not
 make them literally exact. In particular, the exact A5 comparison is
 
 ```text
@@ -378,6 +510,16 @@ Legal-center membership admits a center at distance `2r - coordinateEpsilon`, so
 the radius computed from A17 satisfies `T(u) >= r - coordinateEpsilon/2` rather
 than `T(u) >= r` exactly. This affects the shaded settled region only. It does
 not enter capture, which is decided by A5 through the comparison above.
+
+A18 to A20 are evaluated in binary64 on the cell edges and legal vertices the
+engine already computes. Two decisions take a tolerance of `coordinateEpsilon`, the
+precision positions are compared at. A cut that leaves no more than that much of
+the edge counts as a cut, and a settled stretch no longer than that does not make a
+link permanent. The search for a legal point between the two stones uses the exact
+separation `2r` rather than the `2r - coordinateEpsilon` that membership accepts.
+So a point it finds is legal in the engine, and a gap that exists only inside that
+slack is not counted. `crates/vgo-bench/examples/verify_links.rs` checks every link
+against the engine's settled query and against played witnesses.
 
 A16 and A17 assume every stone carries the same radius `r`, so that every
 exclusion circle has radius `2r`. The closed forms would have to be rederived
@@ -941,7 +1083,7 @@ To close it, either prove that vertex marks plus the slack suffice, or bound the
 
 ### O2. Geometry against the real numbers
 
-*Status: Open.* A1 to A17 are real-number theorems. E5 shows reuse matches the existing
+*Status: Open.* A1 to A20 are real-number theorems. E5 shows reuse matches the existing
 floating-point program, which is a different claim from matching the mathematics. Distance
 comparisons in capture are exact by construction (see the numerical policy above), but
 cell polygons and legal vertices are computed in floating point with tolerances, and no

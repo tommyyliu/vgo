@@ -397,6 +397,24 @@ impl LegalSetIndex {
         }
     }
 
+    /// Visits every legal vertex within `reach` of `point`, plus possibly others
+    /// in the same buckets: a caller must not rely on each visit being near.
+    pub(crate) fn for_each_vertex_near(
+        &self,
+        point: Point,
+        reach: f64,
+        visit: &mut impl FnMut(Point),
+    ) {
+        if !reach.is_finite() {
+            self.vertices.iter().copied().for_each(visit);
+            return;
+        }
+        self.vertex_buckets.any_near(point, reach, &mut |vertex| {
+            visit(vertex);
+            false
+        });
+    }
+
     /// Whether a vertex lies strictly closer than `distance` to `point`, by the
     /// comparison the exact test makes. Proof: [E10].
     #[must_use]

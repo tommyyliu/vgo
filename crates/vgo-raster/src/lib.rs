@@ -365,7 +365,7 @@ fn connections_into(position: &Position, config: RasterConfig, planes: &mut [f32
     let stones = position.stones();
     let mover = position.to_move();
     let half = 1.0 / config.width.min(config.height) as f64;
-    for (a, b) in vgo_core::connected_pairs(position) {
+    for (a, b) in vgo_core::legacy_connectivity::connected_pairs(position) {
         let (first, second) = (stones[a], stones[b]);
         let base = if first.color == mover { 0 } else { pixels };
         let low_x = (first.x.min(second.x) - half) * config.width as f64;
