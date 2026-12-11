@@ -67,6 +67,7 @@ RASTER_CHANNELS = {
     "compact": 5,
     "compact-radius": 7,
     "compact-connected": 9,
+    "compact-links": 11,
 }
 
 # The reverse, for shards loaded without a configured kind.

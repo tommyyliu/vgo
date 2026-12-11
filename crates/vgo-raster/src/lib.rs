@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use vgo_core::{Color, Position};
+use vgo_core::{Color, Position, Stone};
 
 mod edt;
 pub mod packed;
@@ -64,6 +64,13 @@ pub(crate) const COMPACT_RADIUS_CHANNELS: [usize; 7] = [
 /// the mover's pairs then the opponent's. They are not in [`CHANNELS`], which is
 /// the semantic raster's catalogue; nothing else renders them.
 pub const CONNECTION_PLANES: usize = 2;
+
+/// Planes [`RasterKind::CompactLinks`] adds after [`COMPACT_RADIUS_CHANNELS`]: a
+/// one-pixel line along each same-colour link, split by side and by whether one
+/// placement can cut it (`vgo_core::links`, `spec/LEMMAS.md` A20). In order: the
+/// mover's safe links, the mover's cuttable links, the opponent's safe links, the
+/// opponent's cuttable links. Safe is permanent or secure.
+pub const LINK_PLANES: usize = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ChannelScale {
@@ -160,6 +167,10 @@ pub enum RasterKind {
     /// cannot be cut. Whether a pair can be cut turns on a few hundredths of a
     /// radius, which the stone planes cannot show on a 1/38 board at 128.
     CompactConnected,
+    /// [`CompactRadius`](Self::CompactRadius) plus the link planes
+    /// ([`LINK_PLANES`]): every same-colour link, exactly classified as safe from
+    /// a single placement or not.
+    CompactLinks,
 }
 
 impl RasterKind {
@@ -170,6 +181,7 @@ impl RasterKind {
             Self::Compact => COMPACT_CHANNELS.len(),
             Self::CompactRadius => COMPACT_RADIUS_CHANNELS.len(),
             Self::CompactConnected => COMPACT_RADIUS_CHANNELS.len() + CONNECTION_PLANES,
+            Self::CompactLinks => COMPACT_RADIUS_CHANNELS.len() + LINK_PLANES,
         }
     }
 
@@ -181,7 +193,9 @@ impl RasterKind {
         match self {
             Self::Semantic => &[],
             Self::Compact => &COMPACT_CHANNELS,
-            Self::CompactRadius | Self::CompactConnected => &COMPACT_RADIUS_CHANNELS,
+            Self::CompactRadius | Self::CompactConnected | Self::CompactLinks => {
+                &COMPACT_RADIUS_CHANNELS
+            }
         }
     }
 
@@ -192,6 +206,7 @@ impl RasterKind {
             Self::Compact => "compact",
             Self::CompactRadius => "compact-radius",
             Self::CompactConnected => "compact-connected",
+            Self::CompactLinks => "compact-links",
         }
     }
 }
@@ -205,6 +220,7 @@ impl std::str::FromStr for RasterKind {
             "compact" => Ok(Self::Compact),
             "compact-radius" => Ok(Self::CompactRadius),
             "compact-connected" => Ok(Self::CompactConnected),
+            "compact-links" => Ok(Self::CompactLinks),
             _ => Err(format!("unsupported raster kind: {value}")),
         }
     }
@@ -311,6 +327,7 @@ pub fn rasterize_any_into(position: &Position, config: RasterConfig, data: &mut 
         RasterKind::Compact => rasterize_compact_into(position, config, data),
         RasterKind::CompactRadius => rasterize_compact_radius_into(position, config, data),
         RasterKind::CompactConnected => rasterize_compact_connected_into(position, config, data),
+        RasterKind::CompactLinks => rasterize_compact_links_into(position, config, data),
     }
 }
 
@@ -351,6 +368,55 @@ pub fn rasterize_compact_connected_into(
     connections_into(position, config, planes);
 }
 
+/// Writes [`RasterKind::CompactLinks`]: the compact-radius planes, then the four
+/// link planes.
+pub fn rasterize_compact_links_into(position: &Position, config: RasterConfig, data: &mut [f32]) {
+    let pixels = config.pixels();
+    assert_eq!(data.len(), config.channels() * pixels);
+    let (head, planes) = data.split_at_mut(COMPACT_RADIUS_CHANNELS.len() * pixels);
+    let radius_config = RasterConfig {
+        kind: RasterKind::CompactRadius,
+        ..config
+    };
+    rasterize_compact_radius_into(position, radius_config, head);
+    planes.fill(0.0);
+    let stones = position.stones();
+    let mover = position.to_move();
+    for link in vgo_core::links(position) {
+        let side = if stones[link.a].color == mover { 0 } else { 2 };
+        let cut = usize::from(link.kind == vgo_core::LinkKind::Cuttable);
+        let plane = &mut planes[(side + cut) * pixels..(side + cut + 1) * pixels];
+        paint_segment(plane, config, stones[link.a], stones[link.b]);
+    }
+}
+
+/// Sets every cell of `plane` whose centre is within one cell of the segment
+/// between two stone centres: a line one raster cell wide.
+fn paint_segment(plane: &mut [f32], config: RasterConfig, first: Stone, second: Stone) {
+    let half = 1.0 / config.width.min(config.height) as f64;
+    let low_x = (first.x.min(second.x) - half) * config.width as f64;
+    let high_x = (first.x.max(second.x) + half) * config.width as f64;
+    let low_y = (first.y.min(second.y) - half) * config.height as f64;
+    let high_y = (first.y.max(second.y) + half) * config.height as f64;
+    let columns =
+        (low_x.floor().max(0.0) as usize)..=(high_x.ceil() as usize).min(config.width - 1);
+    let rows = (low_y.floor().max(0.0) as usize)..=(high_y.ceil() as usize).min(config.height - 1);
+    for row in rows {
+        let y = (row as f64 + 0.5) / config.height as f64;
+        for column in columns.clone() {
+            let x = (column as f64 + 0.5) / config.width as f64;
+            let distance = vgo_core::distance_to_segment(
+                vgo_core::Point::new(x, y),
+                vgo_core::Point::new(first.x, first.y),
+                vgo_core::Point::new(second.x, second.y),
+            );
+            if distance <= half {
+                plane[row * config.width + column] = 1.0;
+            }
+        }
+    }
+}
+
 /// Paints the connection lines into two planes: the mover's, then the
 /// opponent's.
 ///
@@ -364,32 +430,14 @@ fn connections_into(position: &Position, config: RasterConfig, planes: &mut [f32
     planes.fill(0.0);
     let stones = position.stones();
     let mover = position.to_move();
-    let half = 1.0 / config.width.min(config.height) as f64;
     for (a, b) in vgo_core::legacy_connectivity::connected_pairs(position) {
-        let (first, second) = (stones[a], stones[b]);
-        let base = if first.color == mover { 0 } else { pixels };
-        let low_x = (first.x.min(second.x) - half) * config.width as f64;
-        let high_x = (first.x.max(second.x) + half) * config.width as f64;
-        let low_y = (first.y.min(second.y) - half) * config.height as f64;
-        let high_y = (first.y.max(second.y) + half) * config.height as f64;
-        let columns =
-            (low_x.floor().max(0.0) as usize)..=(high_x.ceil() as usize).min(config.width - 1);
-        let rows =
-            (low_y.floor().max(0.0) as usize)..=(high_y.ceil() as usize).min(config.height - 1);
-        for row in rows {
-            let y = (row as f64 + 0.5) / config.height as f64;
-            for column in columns.clone() {
-                let x = (column as f64 + 0.5) / config.width as f64;
-                let distance = vgo_core::distance_to_segment(
-                    vgo_core::Point::new(x, y),
-                    vgo_core::Point::new(first.x, first.y),
-                    vgo_core::Point::new(second.x, second.y),
-                );
-                if distance <= half {
-                    planes[base + row * config.width + column] = 1.0;
-                }
-            }
-        }
+        let base = if stones[a].color == mover { 0 } else { pixels };
+        paint_segment(
+            &mut planes[base..base + pixels],
+            config,
+            stones[a],
+            stones[b],
+        );
     }
 }
 
@@ -848,6 +896,78 @@ mod tests {
 
     /// compact-connected is compact-radius plus two binary connection planes,
     /// one per side, mover first, and only uncuttable pairs are drawn.
+    #[test]
+    fn link_planes_split_by_side_and_by_whether_one_move_cuts() {
+        let radius = 1.0 / 18.0;
+        // Black: a close pair (permanent) and a pair 4.2r apart with room for a
+        // stone between them (cuttable). White: one close pair.
+        let black_close = [(0.2, 0.2), (0.2 + 2.5 * radius, 0.2)];
+        let black_far = [(0.2, 0.75), (0.2 + 4.2 * radius, 0.75)];
+        let white_close = [(0.75, 0.3), (0.75, 0.3 + 2.5 * radius)];
+        let mut stones = Vec::new();
+        for (x, y) in black_close.iter().chain(&black_far) {
+            stones.push(Stone::new(*x, *y, Color::Black));
+        }
+        for (x, y) in &white_close {
+            stones.push(Stone::new(*x, *y, Color::White));
+        }
+        let position = Position::new(radius, stones, Color::Black).with_komi(0.1);
+        assert!(position.validate().is_playable());
+        let config = RasterConfig::square_of(128, RasterKind::CompactLinks);
+        let pixels = config.pixels();
+        assert_eq!(config.channels(), 11);
+        let mut data = vec![f32::NAN; config.channels() * pixels];
+        super::rasterize_any_into(&position, config, &mut data);
+
+        let mut radius_only = vec![f32::NAN; 7 * pixels];
+        super::rasterize_any_into(
+            &position,
+            RasterConfig::square_of(128, RasterKind::CompactRadius),
+            &mut radius_only,
+        );
+        assert_eq!(
+            &data[..7 * pixels],
+            &radius_only[..],
+            "the first seven planes are compact-radius"
+        );
+        assert!(
+            data[7 * pixels..].iter().all(|v| *v == 0.0 || *v == 1.0),
+            "binary planes"
+        );
+
+        let plane =
+            |data: &[f32], index: usize| data[(7 + index) * pixels..(8 + index) * pixels].to_vec();
+        let lit_at = |plane: &[f32], (x, y): (f64, f64)| {
+            let column = (x * 128.0) as usize;
+            let row = (y * 128.0) as usize;
+            plane[row * 128 + column] == 1.0
+        };
+        let middle =
+            |pair: [(f64, f64); 2]| ((pair[0].0 + pair[1].0) / 2.0, (pair[0].1 + pair[1].1) / 2.0);
+        // Black to move: mover safe, mover cuttable, opponent safe, opponent cuttable.
+        assert!(lit_at(&plane(&data, 0), middle(black_close)));
+        assert!(lit_at(&plane(&data, 1), middle(black_far)));
+        assert!(!lit_at(&plane(&data, 0), middle(black_far)));
+        assert!(lit_at(&plane(&data, 2), middle(white_close)));
+        assert_eq!(
+            plane(&data, 3).iter().sum::<f32>(),
+            0.0,
+            "white has no cuttable link"
+        );
+
+        let flipped =
+            Position::new(radius, position.stones().to_vec(), Color::White).with_komi(0.1);
+        let mut swapped = vec![f32::NAN; config.channels() * pixels];
+        super::rasterize_any_into(&flipped, config, &mut swapped);
+        for (ours, theirs) in [(0, 2), (1, 3), (2, 0), (3, 1)] {
+            assert_eq!(
+                plane(&swapped, ours),
+                plane(&data, theirs),
+                "flipping the mover swaps sides"
+            );
+        }
+    }
+
     #[test]
     fn connection_planes_split_by_side_and_skip_cuttable_pairs() {
         let radius = 1.0 / 18.0;

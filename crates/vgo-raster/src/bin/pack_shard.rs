@@ -104,6 +104,12 @@ fn layout_for(channels: usize) -> Option<Layout> {
             scalar: &[4, 5, 6],
             continuous: &[2],
         }),
+        // compact-links: compact-radius, then the four link planes.
+        11 => Some(Layout {
+            binary: &[0, 1, 3, 7, 8, 9, 10],
+            scalar: &[4, 5, 6],
+            continuous: &[2],
+        }),
         _ => None,
     }
 }
