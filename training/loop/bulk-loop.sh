@@ -643,12 +643,8 @@ for model in random.Random(int(sys.argv[2])).sample(pool, count):
       opponent_kind_flags=()
       for opponent in "${chosen[@]}"; do
         opponent_flags+=(--opponent "$opponent")
-        # Models from before a layout switch read their own planes. Exports
-        # without the field predate every layout but compact-radius.
-        opponent_kind_flags+=(--opponent-raster-kind "$("$python" -c "
-import json, sys
-print(json.load(open(sys.argv[1])).get('raster_kind') or 'compact-radius')
-" "$opponent.json")")
+        # Models from before a layout switch read their own planes.
+        opponent_kind_flags+=(--opponent-raster-kind "$("$python" "$root/training/loop/raster-kind-of.py" "$opponent")")
       done
       echo "[loop] update $update: rating match against ${#chosen[@]} sampled models"
       printf '[loop]   %s\n' "${chosen[@]##*/}"
