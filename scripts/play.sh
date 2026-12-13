@@ -84,18 +84,40 @@ fi
 
 # Read the raster shape from the model rather than hardcoding it: the server
 # validates --resolution and --policy-resolution against the exported contract.
-# The layout is always compact-radius; anything else is refused.
+# The layout comes from the export manifest (MODEL.onnx.json), read the way the
+# RL loop reads it. The ONNX metadata holds only a channel count, and 9 channels
+# is either compact-safe or compact-connected, so a model without a manifest is
+# served only when its count names one layout. Both sides agree or it refuses:
+# the server checks the count alone and would rasterize the wrong 9 planes.
 read -r resolution policy_resolution raster_kind < <(
-  "$root/training/.venv/bin/python3" - "$model" <<'PY'
+  "$root/training/.venv/bin/python3" - "$model" "$root/training/loop" <<'PY'
+import json
 import sys
+from pathlib import Path
+
 import onnx
 
-metadata = {p.key: p.value for p in onnx.load(sys.argv[1]).metadata_props}
+sys.path.insert(0, sys.argv[2])
+raster_kind_of = __import__("raster-kind-of")
+
+CHANNELS = {"compact-radius": 7, "compact-connected": 9,
+            "compact-safe": 9, "compact-links": 11}
+model = Path(sys.argv[1])
+metadata = {p.key: p.value for p in onnx.load(model).metadata_props}
 channels = int(metadata["vgo.channels"])
-if channels != 7:
-    sys.exit(f"model takes {channels} channels; only compact-radius (7) models are served")
+manifest = model.with_name(model.name + ".json")
+if manifest.is_file():
+    kind = raster_kind_of.raster_kind(json.loads(manifest.read_text()))
+else:
+    named = [k for k, n in CHANNELS.items() if n == channels]
+    if len(named) != 1:
+        sys.exit(f"model takes {channels} channels, which is {' or '.join(named) or 'no known layout'}, "
+                 f"and has no {manifest.name} to say which")
+    kind = named[0]
+if CHANNELS.get(kind) != channels:
+    sys.exit(f"manifest says {kind}, which is {CHANNELS.get(kind)} channels, but the model takes {channels}")
 side = round((int(metadata["vgo.policy_size"]) - 1) ** 0.5)
-print(int(metadata["vgo.height"]), side, "compact-radius")
+print(int(metadata["vgo.height"]), side, kind)
 PY
 )
 # The coarse pool is a search setting, not part of the model contract, so it

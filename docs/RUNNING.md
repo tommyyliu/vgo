@@ -285,6 +285,10 @@ To play the current model yourself:
 ./scripts/play.sh path/to/model.onnx
 ```
 
+The input layout comes from the model's export manifest (`model.onnx.json`). A
+model without one is served only if its channel count names a single layout: 9
+channels could be compact-safe or compact-connected, so the script refuses it.
+
 ## Performance history
 
 `performance/run.py` times each large CPU path single-threaded on the fixed real
