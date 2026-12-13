@@ -20,6 +20,42 @@ The example saves all root candidates, priors, visits, values and probabilities.
 * **Reserve** searches the same candidates for 2,400 simulations. It then spends up to 300 each on fresh searches of that root's finalist and challenger, taking the higher new value. These searches use a third seed. This tests a fixed simulation allowance. Extra tree construction and different batching can change wall time.
 * **Extra search** uses one scoring seed to choose between the original finalist and challenger, then scores only with the other seed. The report averages the two directions per game. This costs extra simulations and serves as a diagnostic.
 
+## Results from 13 December 2026
+
+All 1,440 replayed roots matched the stored policy vectors at float32 precision and had identical cell sets, visit counts and played cells. Two had tied maxima. One tie resolved to a different cell because the replay is sorted by cell index and the search returns candidates in draw order. The figures below use the rerun's tie order.
+
+### Held-out positions
+
+The table gives the challenger's estimated advantage over the finalist when the **training target preferred the challenger**. The intervals are approximate 95% intervals across games. The last three columns compare the fresh estimates with a tolerance of 0.02.
+
+| Challenger visits | Games | Original gap | Fresh gap | Better | Close | Worse |
+|---|---:|---:|---:|---:|---:|---:|
+| 18 or 55 | 210 | +0.0478 | −0.0222 [−0.0319, −0.0124] | 21 | 120 | 69 |
+| 130 or 280 | 202 | +0.0178 | −0.0035 [−0.0091, +0.0021] | 19 | 146 | 37 |
+
+The first two rounds show the same direction in both checkpoints. The fresh gap was −0.0209 across 171 cases at update 35 and −0.0274 across 39 cases at update 36. The early challenger's value fell by 0.0766 on average, while its finalist's fell by 0.0066. Early and later challengers got nearly identical mean peak probability, 68.5% and 68.7%. In the other 580 positions, where the target preferred the finalist, the challenger was behind by 0.0486 on fresh search.
+
+The target gives every candidate's Q the same multiplier based on the **largest** visit count, even when that candidate was dropped at 18 visits. Picking the largest score among noisy estimates and then sharpening the winner can amplify short-lived advantages. The experiment identifies unreliable rankings under re-search. It does not isolate sampling noise from depth effects or shared network errors.
+
+### Alternative choices on the same 992 positions
+
+Each figure is a paired change in fresh mover utility relative to the original target's favourite. Unchanged moves count as zero.
+
+| Choice | Changed | Mean difference | Approximate 95% interval |
+|---|---:|---:|---:|
+| Always prefer the finalist | 412 | +0.00540 | +0.00299 to +0.00781 |
+| Shrink with k = 18 | 158 | +0.00368 | +0.00214 to +0.00523 |
+| Shrink with k = 55 | 259 | +0.00470 | +0.00300 to +0.00640 |
+| Use the played move | 461 | +0.00469 | +0.00224 to +0.00714 |
+| Switch only after the first two rounds | 210 | +0.00469 | +0.00256 to +0.00682 |
+| Reserve 600 simulations | 486 | +0.00526 | +0.00277 to +0.00775 |
+
+The reserve scheme gained 0.00057 over strong shrinkage in a direct paired comparison [−0.00130, +0.00243]. Its difference from always taking the finalist was −0.00014 [−0.00135, +0.00107]. These comparisons leave the ranking among alternatives open. Even the extra-search diagnostic (+0.00648 against the original) had an uncertain advantage over simply taking the finalist.
+
+**Next test.** Try k = 55 in a matched student refit. It keeps the played moves fixed and retains a distribution over all the sampled actions. Mean target mass on 18- and 55-visit moves fell from 21.4% to 7.8%. These moves remained the favourite on 66 of 992 positions. The revised top choice beat the old one by more than 0.02 in 76 cases and lost by that much in 21.
+
+For this sample, replay-precision probabilities plus the generating network's root priors recovered all 992 revised choices for both shrinkage settings. An offline refit can therefore try relabelling with a root evaluation per position. Match each generating checkpoint, preserve the original candidate mask, and validate against reruns before scaling up. Use zero value deviation on unvisited moves without taking the log of a stored zero. Check for underflow on visited moves. Compare original and revised targets on identical data with multiple seeds and colour-swapped equal-time games. Keep the current production target until there is evidence that a trained student is stronger.
+
 ## Reproduction
 
 From the repository root, with the training environment and TensorRT installed, set `run` to the mixed run's directory. The following uses the original local paths. Use a new output directory for each reproduction.
