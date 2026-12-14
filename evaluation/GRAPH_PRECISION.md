@@ -84,7 +84,24 @@ Sample one full non-tail root uniformly per completed game using the game number
 
 On update 38, ordinary placement removed fewer enemy links in 414 of its 431 mismatches. Ranked snapping recovered the preferred coordinates within 0.0001 stone radii in 404 of those 431. This measures executability on self-play boards. The arena games used different positions. A separate concern is that the large-board share of self-play plies in the reduced-budget tail rose from 28.1% to 50.9% between the first and last generations.
 
-The next comparison should freeze the checkpoints and give **both** seats ranked snapping with the same match seeds, before committing to more training. A recovery would support the decoder explanation. A persistent gap would warrant checking the global policy and value estimates on fixed boards. Local analysis scripts in `artifacts/overnight-precision-2026-12-13/` are `morning.py`, `decoder-input.py`, `decoder.rs` and `rank_decode.rs`.
+Local analysis scripts in `artifacts/overnight-precision-2026-12-13/` are `morning.py`, `decoder-input.py`, `decoder.rs` and `rank_decode.rs`.
+
+## Ranked snapping rematch
+
+14 December 2026. Update 38 played update 36 at 800 simulations per seat with `gumbel=32,gumbel-refine=ranked` for both. Repeat the six color-swapped pairs per size with the overnight seeds 500038–500043 and the same komi, caps and search settings. Scores are wins and losses for update 38.
+
+| Board width | Ordinary | Ranked | Ranked pairs swept / split / lost |
+|---|---:|---:|---:|
+| 18 | 1–11 | 3–9 | 0 / 3 / 3 |
+| 28 | 2–10 | 1–11 | 0 / 1 / 5 |
+| 38 | 1–11 | 0–12 | 0 / 0 / 6 |
+| **Total** | **4–32** | **4–32** | **0 / 4 / 14** |
+
+All three processes exited cleanly. The 36 SGFs agreed with the arena totals. Replaying the games reproduced every placement with ranked snapping. Of 2,931 placements by update 38, 674 differed from ordinary placement in that cell. For update 36 it was 818 of 2,900.
+
+**Verdict.** Ranked snapping alone did not close the gap. The rematch tests relative strength under a shared decoder. It cannot measure the benefit of snapping to either model individually or resolve the effect of the full self-play search with routing, cut candidates and learned within-cell priors. Retain update 36 and compare the two networks' candidate recall and value calibration on common positions before another training run.
+
+The local `artifacts/overnight-precision-2026-12-13/ranked-rematch/` directory holds `run.sh`, the arena and model hashes, per-board JSON, logs, SGFs, `check.py` and replay counts in `placements.txt`. The run used `e8bcf2a`.
 
 ## Local reproduction
 
