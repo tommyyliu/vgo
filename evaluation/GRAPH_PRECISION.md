@@ -1,0 +1,52 @@
+# Which placements should search compare?
+
+13 December 2026 · [Adaptive precision](../docs/ADAPTIVE_PRECISION.md) · [Routing study](ROUTING.md)
+
+**Decision.** Teach one scorer to compare exact placements. Use the engine to find close alternatives with different consequences, including different ways to make the same cut. Keep a random comparison group. Search assigns the probabilities. There is no new reward for connections or cuts.
+
+## What the graph experiments tell us
+
+The `vertex-slots` study at `51639da` records the identities of enemy and friendly links a placement removes and the friendly stones the new cell touches. All are measured before captures. On the 244 large boards in its 440-board census, a median 23 observed effects per board broke no enemy link and were unreachable by any 128-grid placement. A median 20 differed from some available grid move just in the friendly neighbors in this signature. These are separate medians. A rare effect can be immaterial. The full enumerator is useful offline as a way to stress the proposal distribution.
+
+The arena tested narrower sources. At 800 simulations on large boards, choosing one representative per missing enemy cut set plus defensive witnesses scored 50–46 and 49–47 against ranked with two representative rules. Eight cut slots on top of gain256 scored 61–35 against gain256, while the sharper filter scored 48–48. Neither experiment tests a learned scorer for general graph effects.
+
+### When search already preferred a finer placement
+
+On the 320 update 30 roots from the [teacher comparison](ROUTING.md), gain256's top target differed from its ordinary same-cell placement on 204. Compare exact stone identities, then classify by the first difference in the table. For equal adjacency, compare the engine's cuttable, secure and permanent labels on all links. The last column sums the paired utility differences from two fresh 640-simulation checks and divides by **all 320** roots.
+
+| First difference | Shifted roots | Contribution to mean utility gap |
+|---|---:|---:|
+| Enemy links removed | 37 | +0.06708 |
+| Friendly links removed | 1 | −0.00001 |
+| New stone's friendly neighbors | 16 | +0.01495 |
+| Link classification with identical neighbors and removals | 15 | +0.00655 |
+| None of these | 135 | +0.00380 |
+| Total | 204 | +0.09237 |
+
+Of the 16 neighbor changes, 10 made the **same nonempty enemy cut set** either way. Those ten contributed +0.01471. This suggests testing which side of a cut the new stone connects to. Only six involved no cut. Of the 15 classification changes, 12 flipped whether a link to the new stone was cuttable. In eight the preferred placement made the link safer and in four it made it cuttable. These are small selected groups. A row can include later differences and other changes to the position. The shares describe where the gap occurred, without attributing causality.
+
+### A separate screen without selecting the winner
+
+Use all 150,488 alternatives to the ordinary placement on the 2,544 update 32–33 label boards. Restrict to groups in which neither the ordinary placement nor the compared alternatives cut an enemy link. Match within game, cell and distance from the ordinary placement, rounded to eight decimals in stone radii. For each group compare the mean absolute utility difference from ordinary for changed alternatives and controls that preserve both adjacency and link classification. Average groups within game, then weight games equally. Intervals are approximate paired 95% intervals across games.
+
+| Change | Games | Changed | Control | Paired difference |
+|---|---:|---:|---:|---:|
+| Same adjacency, some link classification changes | 1,078 | 0.0784 | 0.0464 | +0.0320 [0.0250, 0.0390] |
+| Subset where a new friendly link flips between cuttable and safe | 875 | 0.0882 | 0.0494 | +0.0388 [0.0300, 0.0476] |
+| Friendly neighbors change, same links removed | 317 | 0.0391 | 0.0370 | +0.0021 [−0.0026, 0.0069] |
+| Friendly links removed differ | 272 | 0.0384 | 0.0356 | +0.0028 [−0.0014, 0.0071] |
+
+These 16-simulation estimates measure sensitivity and include search noise. A bigger absolute gap gives no preferred direction. Different rows have different controls. The screens reuse development data and the evaluating network can have the same blind spots as the teacher. Reserve fresh games and checkpoints for the decision.
+
+## How to close the learning loop
+
+1. **Collect comparisons before pruning.** Reanalyse existing continuous boards with the frozen model. Sample regions before seeing the winner. Keep the ordinary action, near alternatives from snapping or subdivision, and exact witnesses. Use the full graph calculation offline to enrich pairs that differ in cuttability, in the attachments of the same cut, or in which enemy links break. Include ordinary random pairs. Give both options search budget on a subset of roots. Log the proposal pool, selection probabilities and discarded options separately. An excluded move has no search label.
+2. **Keep the exact search distribution.** The [current writer](../crates/vgo-selfplay/src/generation.rs) sums completed-Q mass by pixel. Retain that marginal and attach a versioned record keyed by game and ply, with board identity, model and proposer versions, exact coordinates, proposal source and scale, destination, mask, target, visits, value and played child. Keep pass separate. Merge physically identical aliases, keeping one deterministic address. Preserve different placements even if their graph signatures match. Publish and expire records with their games. Old replay still teaches cells. Only reanalysis can supply missing comparisons.
+3. **Train a small shared scorer first.** Freeze the trunk. Score exact offsets, relative nearby stones and wall distances in stone radii, plus local trunk features. Compare geometry alone with per-link changes on identical pools. Pool over neighbors independently of stone ordering. Test sampling and model inputs separately. For a cell with mass T, train on its normalized child targets with weight T alongside the existing cell loss. Zero-mass and singleton cells provide no relative signal. Of 320 combined roots only 55 shared cells had over 1% target mass. Track effective comparison weight by board size. Round-trip coordinates and policy addresses separately under all eight symmetries.
+4. **Teach which regions deserve a slot.** A conditional scorer cannot rescue a region that never enters the pool. Compare the frozen gain256 shortlist with a learned adjustment to the cell logit using evidence from forced comparisons across regions. Include legal exact candidates in otherwise masked cells. Split region mass across its unique alternatives before sampling, so adding copies buys no extra priority. Test the scorer on identical searched sets first, then measure losses from pruning to 32. Reserve exploration for alternatives the learned policy would drop.
+5. **Return the model to self-play behind a flag.** Batch the shortlist at full-search roots, export the scorer with the checkpoint, and check Rust inference against the learner. Keep the existing path for old checkpoints and cheap turns. Run a small generation, replay, update, export and reload cycle. Verify that changing a sibling target changes the next model's relative prior, and that disabled behavior is unchanged. Monitor comparison coverage, model version mismatches, replay size, CPU time, inference batches, training throughput and games per hour.
+6. **Decide when to spend on a match.** Compare ordinary snapping, gain256, gain256 with eight cuts and the learned alternatives. Measure held-out target loss, retention of verified moves after pruning, and fresh paired search utility at matched time by board size. Compare graph-guided sampling with random sampling at equal label cost. Require evidence of improved decisions at comparable throughput before a full refit and multi-seed, color-swapped, equal-time arena. Keep the production loop stopped during the offline test.
+
+## Local reproduction
+
+The audit used the combined `precision-integration` worktree at `4f2a338`. Under `artifacts/precision-routing-2026-12-13/graph-check/`, `input.py` joins the saved routing labels and teacher pairs. `split.rs` uses the census signature and checks matching link endpoints before comparing kinds. Pipe the input through the compiled `split` to produce `extended.txt`. Strip the first column to produce `table.txt`. Run `report.py` and `split.py` with the training Python. The census input is `artifacts/vertex-slots-2026-12-13/effects3.jsonl`. The per-link direction check is in `teacher.rs` and `teacher-flips.txt`. No new training or games were run.
