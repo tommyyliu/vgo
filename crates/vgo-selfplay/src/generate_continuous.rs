@@ -202,6 +202,10 @@ struct Config {
     /// Sample this many root moves by Gumbel-top-k and train on their completed-Q policy.
     #[arg(long)]
     gumbel_candidates: Option<NonZeroUsize>,
+    /// Opt in to gain256, eight cut slots and exact comparisons at full roots.
+    /// JSON array of 16 coefficients, initialized to zeros on first use.
+    #[arg(long)]
+    sibling_weights: Option<PathBuf>,
     #[arg(long, default_value_t = 1.0)]
     temperature: f64,
     #[arg(long, default_value_t = 30)]
@@ -277,6 +281,33 @@ impl Config {
         }) {
             return Err("--gumbel-candidates exceeds the policy grid plus pass".to_owned());
         }
+        let mut gumbel = self.gumbel_candidates.map(|count| GumbelConfig {
+            considered: count.get(),
+            noise_scale: 1.0,
+            ..GumbelConfig::play()
+        });
+        if let Some(path) = &self.sibling_weights {
+            use vgo_search::precision::{Refinement, routing::Routing, vertices::VertexSource};
+            let g = gumbel
+                .as_mut()
+                .ok_or("sibling weights require Gumbel search")?;
+            if g.considered != 32 || self.policy_resolution != 128 || self.simulations < 32 {
+                return Err(
+                    "sibling weights require 32 slots, 128 policy and at least 32 simulations"
+                        .into(),
+                );
+            }
+            let weights: vgo_search::precision::siblings::Weights =
+                serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+            if !weights.iter().all(|w| w.is_finite() && w.abs() <= 10.) {
+                return Err("invalid sibling coefficient".into());
+            }
+            g.refinement = Refinement::Routed(Routing::Gain(256));
+            g.vertices = 8;
+            g.vertex_source = VertexSource::Cuts;
+            g.siblings = Some(weights);
+        }
         let schedule = self
             .tail_schedule
             .as_ref()
@@ -305,11 +336,7 @@ impl Config {
             leaf_batch: self.leaf_batch,
             maximum_candidates: self.maximum_candidates,
             root_exploration_noise: self.root_exploration_noise,
-            gumbel: self.gumbel_candidates.map(|count| GumbelConfig {
-                considered: count.get(),
-                noise_scale: 1.0,
-                ..GumbelConfig::play()
-            }),
+            gumbel,
             widening_coefficient: self.widening_coefficient,
             seed: self.seed,
             radius: self.radius,
@@ -424,7 +451,19 @@ impl GameWriter {
         }
         fs::create_dir_all(&staging)?;
 
-        let GameSamples { samples, record } = game;
+        let GameSamples {
+            samples,
+            record,
+            exact,
+        } = game;
+        if !exact.is_empty() {
+            let mut writer = BufWriter::new(fs::File::create(staging.join("exact.jsonl"))?);
+            for row in exact {
+                serde_json::to_writer(&mut writer, &row)?;
+                writeln!(writer)?;
+            }
+            writer.flush()?;
+        }
         let mut stream = ReplayStream::create(
             &staging.join("dataset.vgo"),
             samples.len(),

@@ -134,6 +134,13 @@ inference_slots="${VGO_INFERENCE_SLOTS:-3}"
 # process and draining the old one, which cost about 4% of generation in the
 # ramp and the drain. VGO_SWAP=0 restores a process per model.
 swap="${VGO_SWAP:-1}"
+# Each generator owns a fixed pair of ONNX and sibling weights. Restart at
+# handoff so in-flight games and their sidecars stay on the same version.
+siblings="${VGO_SIBLINGS:-0}"
+if [ "$siblings" = 1 ]; then
+  swap=0
+  export OPENBLAS_NUM_THREADS=1
+fi
 swap_timeout="${VGO_SWAP_TIMEOUT:-600}"
 telemetry_seconds="${VGO_TELEMETRY_SECONDS:-30}"
 simulations="${VGO_SIMULATIONS:-1000}"
@@ -333,8 +340,16 @@ start_generator () {
   local komi_flag=()
   [ -n "$komi_path" ] && komi_flag=(--komi-schedule "$komi_path")
   local model_flag=()
+  if [ "$siblings" = 1 ]; then
+    local weights="${model%.onnx}.siblings.json"
+    if [ ! -s "$weights" ] || [ "$gumbel_candidates" != 32 ]; then
+      echo "[loop] need $weights and 32 Gumbel candidates" >&2
+      return 1
+    fi
+    model_flag+=(--sibling-weights "$weights")
+  fi
   local search_fraction=1.0
-  [ -n "$model" ] && model_flag=(--model "$model")
+  [ -n "$model" ] && model_flag+=(--model "$model")
   [ -n "$model" ] && search_fraction="$full_search_fraction"
   setsid nohup "$root/target/release/vgo-generate-continuous" \
     --output-root "$games" --label "$label" \
@@ -533,6 +548,16 @@ for ((update = first_update; unlimited_updates || update < first_update + update
       "${packed_flag[@]}" \
   ) >> "$output/train.log" 2>&1 || { record_event export_failed "update=$update"; echo "[loop] export failed" >&2; exit 1; }
   record_event export_finished "update=$update" "model=$onnx"
+
+  if [ "$siblings" = 1 ]; then
+    sibling_model="${checkpoint%.pt}.siblings.json"
+    record_event sibling_fit_started "update=$update"
+    "$python" "$root/training/loop/fit-siblings.py" "$games" "$sibling_model" \
+        --window "$window" --tail-keep "$tail_keep" >"$sibling_model.metrics" 2>>"$output/train.log" \
+        || { record_event sibling_fit_failed "update=$update"; echo "[loop] sibling fit failed" >&2; exit 1; }
+    record_event sibling_fit_finished "update=$update" "weights=$sibling_model"
+    echo "[loop] update $update exact placement fit $(cat "$sibling_model.metrics")"
+  fi
 
   # Swap the running generator to the new model. Failing that, or from the
   # naive generator, start the successor before stopping the incumbent, so

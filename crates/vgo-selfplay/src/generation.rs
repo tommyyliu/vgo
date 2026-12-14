@@ -537,6 +537,7 @@ fn top_gap(search: &SearchResult, to_move: Color) -> f64 {
 }
 
 pub struct GameSamples {
+    pub exact: Vec<serde_json::Value>,
     pub samples: Vec<LabeledSample>,
     pub record: GameRecord,
 }
@@ -607,6 +608,12 @@ fn ply_search_config(
         config.root_exploration_noise = 0.0;
         config.temperature = 0.0;
         if let Some(gumbel) = &mut config.gumbel {
+            if gumbel.siblings.is_some() {
+                *gumbel = GumbelConfig {
+                    considered: gumbel.considered,
+                    ..GumbelConfig::play()
+                };
+            }
             gumbel.noise_scale = 0.0;
         }
     }
@@ -616,6 +623,7 @@ fn ply_search_config(
 /// What a game's samples and record need from its plies, gathered as it plays.
 #[derive(Default)]
 struct GameLog {
+    exact: Vec<serde_json::Value>,
     samples: Vec<LabeledSample>,
     searches: SearchLog,
     search_budgets: Vec<u32>,
@@ -662,6 +670,42 @@ impl GameLog {
             seed,
         });
     }
+}
+
+/// All searched children retain their exact identity. Only competing
+/// siblings need feature vectors for the conditional loss.
+fn exact_target(
+    step: &PlayoutStep<'_>,
+    game: u64,
+    cfg: RasterConfig,
+    w: vgo_search::precision::siblings::Weights,
+) -> serde_json::Value {
+    use serde_json::json;
+    let children = &step.search.children;
+    let pi = step
+        .search
+        .completed_q_policy
+        .as_ref()
+        .expect("Gumbel target");
+    let cells: Vec<_> = children
+        .iter()
+        .map(|c| action_index(c.action, cfg))
+        .collect();
+    let moves:Vec<_>=children.iter().enumerate().map(|(i,c)|{
+        let cell=cells[i];
+        let mut point=None;
+        let mut x=None;
+        if let Action::Place(q)=c.action {
+            point=Some([q.x.to_string(),q.y.to_string()]);
+            if cells.iter().filter(|&&v| v==cell).count()>1 {
+                x=Some(vgo_search::precision::siblings::features(step.position,q));
+            }
+        }
+        json!({"cell":cell,"point":point,"x":x,"pi":pi[i],"prior":c.prior,
+            "visits":c.visits,"black_value":c.black_value,"cut_source":c.source==vgo_search::CandidateSource::LegalVertex})
+    }).collect();
+    json!({"schema":"vo.siblings.v1","game":game,"ply":step.ply,"radius":step.position.radius(),
+        "weights":w,"played":children.iter().position(|c|c.action==step.action).expect("played child"),"moves":moves})
 }
 
 fn extend_spans(spans: &mut Vec<(u32, u32)>, ply: u32) {
@@ -742,6 +786,13 @@ pub fn generate_game_observed(
                 game_index,
                 game_seed,
             );
+            if full_search.get()
+                && !in_tail.get()
+                && let Some(w) = settings.gumbel.and_then(|g| g.siblings)
+            {
+                log.exact
+                    .push(exact_target(&step, game_index, policy_config, w));
+            }
             let root_value = step.search.root_black_value();
             tail.observe(step.ply, step.position.to_move(), root_value);
             in_tail.set(tail.active());
@@ -764,6 +815,7 @@ fn finish_game(
     maximum_plies: u32,
 ) -> GameSamples {
     let GameLog {
+        exact,
         mut samples,
         searches,
         search_budgets,
@@ -812,7 +864,11 @@ fn finish_game(
         policy_eligible,
         searches,
     };
-    GameSamples { samples, record }
+    GameSamples {
+        samples,
+        record,
+        exact,
+    }
 }
 
 #[cfg(test)]

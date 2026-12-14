@@ -104,6 +104,8 @@ pub struct SearchConfig {
 /// result.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GumbelConfig {
+    /// Enable a bounded number of exact same-cell comparisons.
+    pub siblings: Option<crate::precision::siblings::Weights>,
     /// Within-cell placement selection, only on dense roots.
     pub refinement: crate::precision::Refinement,
     /// Moves the root samples without replacement (m). The paper's 16.
@@ -135,6 +137,7 @@ impl GumbelConfig {
     #[must_use]
     pub const fn play() -> Self {
         Self {
+            siblings: None,
             refinement: crate::precision::Refinement::Center,
             considered: 16,
             noise_scale: 0.0,

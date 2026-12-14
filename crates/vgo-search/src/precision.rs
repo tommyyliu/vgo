@@ -5,6 +5,7 @@
 use vgo_core::{Point, Position, nearest_legal_placement_indexed_within};
 pub mod arrangement;
 pub mod routing;
+pub mod siblings;
 pub mod vertices;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

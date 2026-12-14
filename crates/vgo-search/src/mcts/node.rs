@@ -529,6 +529,20 @@ impl Node {
                 &mut noise,
             );
         }
+        if let Some(weights) = gumbel.siblings
+            && let FineGridCache::Ready(grid) = &self.fine_grid
+            && pool.len() <= wanted + 1
+        {
+            crate::precision::siblings::refine(
+                &self.position,
+                grid.dims(),
+                evaluation,
+                &mut pool,
+                &mut vertex_logits,
+                weights,
+                &mut noise,
+            );
+        }
         let considered = pool.len().min(wanted);
         let mut scores = Vec::with_capacity(considered + 1);
         for (rank, (candidate, score)) in pool.into_iter().enumerate() {
