@@ -130,7 +130,7 @@
     "title": "Retain the exact placement and subdivision path in replay",
     "why": "229 of 231 vertex projections remained in the same cell. Their target indices cannot express the distinction.",
     "test": "Round-trip simultaneous alternatives per cell, aliases, passes and symmetry transforms. Compare conditional losses and verified choices against the frozen ranker. See docs/ADAPTIVE_PRECISION.md.",
-    "progress": "Historical boards support reanalysis. A 24-weight correction trained on update 34 comparisons worked with a frozen network. The original cell targets still discard the distinction."
+    "progress": "2026-12-13. Reanalysis preserves coordinates, visits, priors, values and policy through eight symmetries. The frozen ranker reconstructed 10,239 of 10,239 placements. With cut slots 120 of 320 boards had shared addresses. Conditional sidecar on precision-integration. Still need production reader, actual proposal paths for recursive zoom and matched student tests."
   },
   {
     "id": "exact-candidate-policy",
@@ -190,12 +190,13 @@
   {
     "id": "precision-routing",
     "kind": "task",
-    "status": "Next",
+    "status": "Done",
     "bucket": "Generate",
     "effort": "M",
     "title": "Find promising cells for precise moves before cutting to 32",
     "why": "On 231 earlier targets, snapping offered 91 in the top 32 cells and 125 in the top 64. Ranking retained 72 and 98 respectively before any pruning back to 32. See evaluation/PRECISION.md.",
-    "test": "Score a larger shortlist before spending simulations. Measure coverage after each cutoff and search utility on fresh boards at fixed work. Compare to original cells, simple snapping and ranked snapping. Track CPU cost and whole-search throughput by board."
+    "test": "Score a larger shortlist before spending simulations. Measure coverage after each cutoff and search utility on fresh boards at fixed work. Compare to original cells, simple snapping and ranked snapping. Track CPU cost and whole-search throughput by board.",
+    "result": "2026-12-13. Gain256 retained 127 of 231 after pruning to 32. It gained 0.0452 vs ranked on 780 boards at 800 simulations, but 78–66 at 200 in paired play is inconclusive. Keep as a control. See evaluation/ROUTING.md."
   },
   {
     "id": "precision-conditional",
@@ -205,7 +206,8 @@
     "effort": "M",
     "title": "Learn when to zoom and which direction to move",
     "why": "The radial ranker loses orientation and context. Greedy zoom revised 77% of placements with little evidence of extra value.",
-    "test": "Train on independent replay comparisons. Add directional offsets and global context, then compare against local rerendering. Measure held-out utility per depth, cost and retained choices. Reserve a global refit and matched-time multi-seed arena for a clear improvement over both snapping controls."
+    "test": "Train on independent replay comparisons. Add directional offsets and global context, then compare against local rerendering. Measure held-out utility per depth, cost and retained choices. Reserve a global refit and matched-time multi-seed arena for a clear improvement over both snapping controls.",
+    "progress": "Directional and board features improved mean shortlist value. No clear advantage in retained best utility over simple snap gain. On precision-integration, 55 of 175 shared addresses carried over 1% target mass. Gather deliberate same-cell comparisons, hold out games and compare to ranked decoding and the cut control."
   },
   {
     "id": "root-regions",
