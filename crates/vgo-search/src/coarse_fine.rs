@@ -440,6 +440,16 @@ impl FineGrid {
         (row, col)
     }
 
+    /// Every legal cell's placement, in row-major order: the moves the grid
+    /// policy can address.
+    #[must_use]
+    pub fn legal_placements(&self) -> Vec<Point> {
+        (0..self.width * self.height)
+            .filter(|&index| self.legal_at(index))
+            .map(|index| self.placement_at(index / self.width, index % self.width))
+            .collect()
+    }
+
     /// The placement of every legal cell among the one holding `point` and
     /// its eight neighbours.
     pub(crate) fn neighbour_placements(&self, point: Point) -> impl Iterator<Item = Point> + '_ {

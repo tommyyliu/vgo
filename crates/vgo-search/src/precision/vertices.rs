@@ -21,6 +21,11 @@ pub enum VertexSource {
     /// The cuts the grid cannot make: no cell representative in the 3 x 3
     /// cells around the witness takes the same edge.
     Sharp,
+    /// Every distinct set of the opponent's links one stone can cut that no
+    /// grid placement cuts, from the arrangement of the cut disks (see
+    /// [`super::arrangement`]), plus the sharp witnesses of the mover's own
+    /// links, for defence.
+    CutSets,
 }
 
 impl VertexSource {
@@ -30,12 +35,19 @@ impl VertexSource {
             return position.legal_index().vertices().to_vec();
         }
         let mut points: Vec<Point> = Vec::new();
+        if self == Self::CutSets {
+            points = super::arrangement::uncovered_cut_sets(position, grid);
+        }
         for (link, detail) in vgo_core::cut_witnesses(position) {
+            let own = position.stones()[link.a].color == position.to_move();
+            if self == Self::CutSets && !own {
+                continue;
+            }
             let w = detail.witness.expect("a cut has a witness");
             if points.contains(&w) {
                 continue;
             }
-            if self == Self::Sharp {
+            if matches!(self, Self::Sharp | Self::CutSets) {
                 let (a, b) = (position.stones()[link.a], position.stones()[link.b]);
                 let half = (a.x - b.x).hypot(a.y - b.y) / 2.0;
                 if grid
