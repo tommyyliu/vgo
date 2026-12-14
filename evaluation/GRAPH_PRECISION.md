@@ -58,6 +58,34 @@ The user requested an overnight RL run after the offline screen. The implementat
 
 Run `python3 artifacts/overnight-precision-2026-12-13/status.py` from the main checkout. The same directory holds `launch.sh`, the test logs and `run/` with lifecycle events, per-update fit metrics, checkpoints and arena records. The user service is `vgo-overnight-precision.service`.
 
+## Overnight results
+
+14 December 2026. All three updates exported and the service stopped at 06:07 Pacific after about seven hours. The run recorded 4,232 completed games with 139,377 full non-tail roots. Update 39 was exported after the last self-play batch and has no games. The run wrote about 1.10 GB of exact-action records.
+
+**Keep update 36 as the baseline.** With ordinary Gumbel-32 at 800 simulations for both seats, update 38 scored 1–11, 2–10 and 1–11 on widths 18, 28 and 38 respectively. All 36 games completed with zero reported failures. Six color-swapped pairs per width give a strong warning about transfer to ordinary play. This comparison did not exercise the conditional policy or refined placement at inference. Update 39 remains unrated.
+
+The conditional policy selected graph features on every fit. The table reports cell-mass-weighted conditional cross-entropy on the development split. Each row compares models on the same examples. The windows overlap and change between rows. The targets include the generating model's priors, so lower loss alone cannot establish strength.
+
+| Fit | Uniform | Geometry | Geometry + links |
+|---|---:|---:|---:|
+| 37 | 0.6966 | 0.6961 | 0.6644 |
+| 38 | 0.6986 | 0.6979 | 0.6762 |
+| 39 | 0.6999 | 0.6986 | 0.6800 |
+
+### Can ordinary search execute the target?
+
+Sample one full non-tail root uniformly per completed game using the game number plus 47 as the seed. Read the cell with highest marginal target probability from replay. Within it, take the exact child with highest completed-Q target. Keep that cell fixed and compare two ways of resolving its coordinates. Count a mismatch whenever the set of enemy links removed before captures differs from the preferred child's set.
+
+| Generating checkpoint | Games | Pass or masked | Ordinary mismatches | Ranked mismatches | Ordinary mismatches fixed by ranked |
+|---|---:|---:|---:|---:|---:|
+| 36 | 1,354 | 5 | 124 | 18 | 107 |
+| 37 | 1,345 | 5 | 250 | 28 | 222 |
+| 38 | 1,533 | 5 | 431 | 26 | 406 |
+
+On update 38, ordinary placement removed fewer enemy links in 414 of its 431 mismatches. Ranked snapping recovered the preferred coordinates within 0.0001 stone radii in 404 of those 431. This measures executability on self-play boards. The arena games used different positions. A separate concern is that the large-board share of self-play plies in the reduced-budget tail rose from 28.1% to 50.9% between the first and last generations.
+
+The next comparison should freeze the checkpoints and give **both** seats ranked snapping with the same match seeds, before committing to more training. A recovery would support the decoder explanation. A persistent gap would warrant checking the global policy and value estimates on fixed boards. Local analysis scripts in `artifacts/overnight-precision-2026-12-13/` are `morning.py`, `decoder-input.py`, `decoder.rs` and `rank_decode.rs`.
+
 ## Local reproduction
 
 The audit used the combined `precision-integration` worktree at `4f2a338`. Under `artifacts/precision-routing-2026-12-13/graph-check/`, `input.py` joins the saved routing labels and teacher pairs. `split.rs` uses the census signature and checks matching link endpoints before comparing kinds. Pipe the input through the compiled `split` to produce `extended.txt`. Strip the first column to produce `table.txt`. Run `report.py` and `split.py` with the training Python. The census input is `artifacts/vertex-slots-2026-12-13/effects3.jsonl`. The per-link direction check is in `teacher.rs` and `teacher-flips.txt`. No new training or games were run.
