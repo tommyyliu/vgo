@@ -65,6 +65,41 @@ Pooled, cut slots won 88–56 (61%) on the large board at 800 simulations. Sharp
 
 **Which source.** Against `ranked`, cuts and sharp cuts did about equally well on the large board at 800 simulations, at 55–41 and 58–38. Against `gain256`, only cuts helped. Sharp cuts are cheaper and were even on the small board, but each board result rests on 48 games. The choice between them is open.
 
+## Enumerating every graph effect
+
+The immediate effect of a stone on the connection graph is the set of same-colour links it removes and the mover's stones its cell touches. A stone at q takes part of stone x's cell exactly when q is strictly inside the disk centred at a vertex v of that cell with radius |v − x|, because a half-plane meets a convex polygon exactly when it contains one of its vertices. A link is cut when q is inside both disks at its edge's ends [A18]. So the effect is constant on each face of the arrangement of these disks, intersected with the legal set. This is Bowyer–Watson insertion, stated for the clipped board.
+
+`examples/effect_classes.rs` computes the exact effect of each point by recomputing the Voronoi diagram. It compares 20,000 uniform legal samples, every 128-grid placement and an enumerator. The enumerator probes every circle crossing and arc midpoint at offsets from 10⁻⁶ to 10⁻³, and drops probes within 3 × 10⁻⁷ of a circle, where the arithmetic cannot place them. Legal-set vertices and cut witnesses are added. The input was the 440 update 35–36 discovery positions.
+
+| Per position, median | Small | Mixed | Large |
+|---|---:|---:|---:|
+| Stones | 27 | 47 | 92 |
+| Distinct graph effects | 20 | 53 | 165 |
+| No grid placement reaches | 2 | 9 | 39 |
+| Effects that cut enemy links | 5 | 15 | 56 |
+| ... no grid placement reaches | 0 | 2 | 10 |
+| Double cuts | 2 | 7 | 30 |
+| ... no grid placement reaches | 0 | 0 | 6 |
+| Distinct enemy cut sets | 4 | 10 | 30 |
+| ... reached by single-link witnesses | 3 | 6 | 15 |
+
+The effects the grid misses cover 0.1% of the legal area on the large board. That is why neither the grid nor 20,000 uniform samples finds them reliably. The enumerator found every effect that uniform sampling found, except 9 effects across all 440 positions, each hit by fewer than 5 samples. It also found a quarter more that sampling missed.
+
+Two failures came first and are worth recording. The first enumerator missed regions near the walls whose only corners were legal-set vertices. The next missed lens-shaped faces between circles through the same pair of stones, whose only crossings are at the stones. Probes nudged 10⁻⁶ off a shallow crossing fell inside the Voronoi computation's tolerance, so the same containment pattern gave different effects. Deeper probes and the ambiguity filter fixed both.
+
+`gumbel-vertex-source=cutsets` uses the cut disks only, so it classifies by disk tests rather than recomputing the Voronoi diagram, at about 1% of move time. It offers one point for each set of enemy links one stone can cut that no grid placement cuts, plus the sharp witnesses of the mover's own links for defence. A property test on random boards checks it against dense sampling for both completeness and exactness. Removing the arc-midpoint probes does not make that test fail, so for this source they are insurance only.
+
+| Against ranked, 8 slots | Large, 800 simulations, seeds 9500000 | 200 simulations, small / medium / large |
+|---|---:|---:|
+| cuts | 55–41 | 19–29 / 27–21 / 26–22 |
+| sharp | 58–38 | 25–23 / 23–25 / 25–23 |
+| cutsets, deepest point | 50–46 (0.42–0.62) | 24–24 / 25–23 / 29–19 |
+| cutsets, point nearest contact | 49–47 (0.41–0.61) | 25–23 / 21–27 / 24–24 |
+
+The cut-set source played contact vertices on 3.3% of its moves, the same rate as its opponent. Cut witnesses did so on 9.7%. Each face's point was its deepest, in the middle of a gap. A stone there makes the same immediate cut but may be easier to capture, so the second row tests the point nearest contact instead. Both variants scored about even, so this explanation is not supported.
+
+**Pooled.** Against `ranked` on the large board at 800 simulations, the five exact-cut matches (cuts twice, sharp, and cutsets two ways) won 245–187, or 57%, with an approximate interval of 52–61% over 432 games. The sources do not differ detectably at 96 games each. Separating them would take several times as many games, or a paired offline comparison of root decisions.
+
 ## What the moves did
 
 `examples/sgf_audit.rs` replays arena SGFs under the rules. For every move it records exact contacts, enemy links broken, own cuttable links mended and captures. Every replay was legal.
