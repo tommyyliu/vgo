@@ -56,7 +56,7 @@ struct Args {
     #[arg(long, conflicts_with_all=["continuations","reserve","discover","precision_labels","precision_test"])]
     routing_labels: bool,
     /// Compare equal-budget roots, time one method or measure target coverage.
-    #[arg(long,value_parser=["all","center","snap","ranked","zoom","coverage","teacher","cpu","transfer","routes","shortlists","widths","gain128","gain256","gain512","gain","mean","upside"], conflicts_with_all=["continuations","reserve","discover","precision_labels"])]
+    #[arg(long,value_parser=["all","center","snap","ranked","zoom","coverage","cut-teacher","teacher","cpu","transfer","routes","shortlists","widths","gain128","gain256","gain512","gain","mean","upside"], conflicts_with_all=["continuations","reserve","discover","precision_labels"])]
     precision_test: Option<String>,
 }
 
@@ -64,6 +64,9 @@ fn recheck(row: &Value, evaluator: &dyn Evaluator, args: &Args) -> Value {
     let budget = args.budget;
     let p = position(row);
     if let Some(mode) = &args.precision_test {
+        if mode == "cut-teacher" {
+            return teacher::cuts(&p, row, evaluator, args.budget);
+        }
         if mode == "teacher" {
             return teacher::run(&p, row, evaluator, args.budget);
         }

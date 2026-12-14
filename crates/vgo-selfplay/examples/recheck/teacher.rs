@@ -93,3 +93,48 @@ pub(super) fn run(p: &Position, row: &Value, evaluator: &dyn Evaluator, budget: 
     }
     out
 }
+
+/// Each searched move owns its own target even if another occupies its cell.
+/// Zero aliases means this export did not enumerate the queries.
+pub(super) fn cuts(p: &Position, row: &Value, evaluator: &dyn Evaluator, budget: u32) -> Value {
+    use vgo_search::{CandidateSource, precision::vertices::VertexSource};
+    let seed = row["seed"].as_u64().unwrap();
+    let ply = row["ply"].as_u64().unwrap().try_into().unwrap();
+    let sign = if p.to_move() == Color::Black { 1. } else { -1. };
+    let mut config = search_config(budget, 16, 1., 30, 4, 321, 0.1, 6.);
+    config.gumbel = Some(GumbelConfig {
+        considered: 32,
+        noise_scale: 1.,
+        refinement: Refinement::Routed(Routing::Gain(256)),
+        vertices: 8,
+        vertex_source: VertexSource::Cuts,
+        ..GumbelConfig::play()
+    });
+    let root = search_at_ply(p, config, seed, evaluator, ply).unwrap();
+    let pi = root.completed_q_policy.as_ref().unwrap();
+    let target = (0..pi.len())
+        .max_by(|&a, &b| pi[a].total_cmp(&pi[b]).then(b.cmp(&a)))
+        .unwrap();
+    let played = root
+        .children
+        .iter()
+        .position(|c| c.action == root.action)
+        .unwrap();
+    let mut candidates = vec![];
+    for (i, c) in root.children.iter().enumerate() {
+        let cut = c.source == CandidateSource::LegalVertex;
+        let mut entry = json!({"cut":cut,"prior":c.prior,"visits":c.visits,"q":sign*c.black_value,"pi":pi[i],"cell":16384,"point":null});
+        if let Action::Place(q) = c.action {
+            entry["point"] = json!(exact(q));
+            entry["cell"] = json!((q.x * 128.) as usize + 128 * (q.y * 128.) as usize);
+            // Store searched placements only. The full set of unsearched
+            // snap alternatives is available in the paired routing record.
+            entry["options"] = json!([[exact(q), 0]]);
+        }
+        candidates.push(entry);
+    }
+    let checks = [0x9b05688c2b3e6c1f_u64, 0x5be0cd19137e2179]
+        .map(|k| force(p, root.children[target].action, 640, seed ^ k, evaluator));
+    json!({"schema":"vo.cuts.v1","game":row["game"],"ply":ply,"seed":seed,"model":row["model"],"budget":budget,
+        "cuts":{"candidates":candidates,"target":target,"played":played,"checks":checks}})
+}

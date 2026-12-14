@@ -17,6 +17,7 @@ CHILD = np.dtype(
         ("ply", "<u4"),
         ("cell", "<u2"),
         ("rank", "<u2"),
+        ("cut", "?"),
         ("prior", "<f8"),
         ("visits", "<u4"),
         ("q", "<f8"),
@@ -50,11 +51,38 @@ def transform(children, options, symmetry):
     return c, o
 
 
-def pack(rows, output):
+def factor(children):
+    """Retain zero-mass entries but give them no conditional supervision."""
+    keys = np.empty(
+        len(children), dtype=[("game", "<u8"), ("ply", "<u4"), ("cell", "<u2")]
+    )
+    for k in keys.dtype.names:
+        keys[k] = children[k]
+    regions, index = np.unique(keys, return_inverse=True)
+    index = index.reshape(-1)
+    pi = children["pi"]
+    assert np.isfinite(pi).all() and (pi >= 0).all()
+    mass = np.bincount(index, weights=pi)
+    conditional = np.divide(
+        pi, mass[index], out=np.zeros_like(pi), where=mass[index] > 0
+    )
+    np.testing.assert_allclose(
+        np.bincount(index, weights=conditional), mass > 0, atol=1e-14
+    )
+    np.testing.assert_allclose(mass[index] * conditional, pi, rtol=1e-14, atol=0)
+    return {
+        "regions": regions,
+        "region_index": index,
+        "mass": mass,
+        "conditional": conditional,
+    }
+
+
+def pack(rows, output, method="gain256"):
     children = []
     options = []
     for r in rows:
-        m = r["gain256"]
+        m = r[method]
         for i, c in enumerate(m["candidates"]):
             start = len(options)
             choice = 0
@@ -69,6 +97,7 @@ def pack(rows, output):
                     r["ply"],
                     c["cell"],
                     c.get("rank", 0),
+                    c.get("cut", False),
                     c["prior"],
                     c["visits"],
                     c["q"],
@@ -84,12 +113,13 @@ def pack(rows, output):
         "children": np.array(children, dtype=CHILD),
         "options": np.array(options, dtype=OPTION),
     }
+    packed.update(factor(packed["children"]))
     with output.open("wb") as f:
         np.savez_compressed(f, **packed)
     with np.load(output, allow_pickle=False) as loaded:
         for key, array in packed.items():
             np.testing.assert_array_equal(array, loaded[key])
-    children, options = packed.values()
+    children, options = packed["children"], packed["options"]
     live = children["cell"] != PASS
     selected = (children["start"] + children["choice"])[live]
     import torch
@@ -103,6 +133,11 @@ def pack(rows, output):
         _, permutation, _ = apply_dihedral(board, ids, ids, sym, SIDE, SIDE)
         np.testing.assert_array_equal(
             permutation.numpy()[0, c["cell"]], children["cell"]
+        )
+        # Rebuild the region index after each transform. Group order can change.
+        transformed = factor(c)
+        np.testing.assert_allclose(
+            transformed["conditional"], packed["conditional"], atol=1e-14
         )
         actual = (o["x"][selected] * SIDE).astype(int) + (
             o["y"][selected] * SIDE
