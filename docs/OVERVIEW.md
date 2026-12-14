@@ -111,6 +111,8 @@ transform ([`history/SETTLED_REGION_PROBLEM.md`](history/SETTLED_REGION_PROBLEM.
 
 ## 5. Search and the policy target
 
+The [adaptive precision design](ADAPTIVE_PRECISION.md) and [first measurements](../evaluation/PRECISION.md) describe opt-in experiments with more than one possible placement in each policy cell.
+
 MCTS with progressive widening. The policy head emits a **spatial map over a
 128x128 grid** plus one pass logit. Candidate moves are drawn coarse-to-fine:
 a coarse cell (16x16 pooling) is picked from the map, then a fine draw picks a

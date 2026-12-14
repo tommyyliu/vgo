@@ -113,13 +113,15 @@
   {
     "id": "vertex-budget",
     "kind": "task",
-    "status": "Next",
+    "status": "Later",
     "bucket": "Generate",
     "effort": "M",
-    "title": "Give exact legal vertices a share of the existing Gumbel root",
+    "title": "Keep explicit intersection proposals as a diagnostic control",
     "why": "The largest gain in the coverage experiment came from exact legal intersections. The original screen had extra search.",
     "test": "Mix policy-ranked vertices into 32 slots while retaining pass. Compare several slot counts at equal simulations, then test the best candidate in multi-seed colour-swapped equal-time matches on each board. Measure throughput and avoid double-counting prior mass in shared cells.",
-    "progress": "First priority after the scored continuations. Keep the RL loop stopped for the search ablation."
+    "progress": "Generic expanded snapping reached 230 of 231 earlier targets before ranking. The first ranked pilot won 90 of 144 games. See evaluation/PRECISION.md.",
+    "held": "Needs more evidence",
+    "revisit": "If generic projections still miss important moves after improving which cells receive local search."
   },
   {
     "id": "vertex-encoding",
@@ -127,10 +129,10 @@
     "status": "Next",
     "bucket": "Extract",
     "effort": "M",
-    "title": "Teach the policy which precise placement to use inside a cell",
+    "title": "Retain the exact placement and subdivision path in replay",
     "why": "229 of 231 vertex projections remained in the same cell. Their target indices cannot express the distinction.",
-    "test": "Compare a cell plus a vertex choice with predicting an offset. Verify exact resolution of multiple vertices, ordinary moves, passes, symmetry transforms and replay. Test recall of verified discoveries and then matched student strength.",
-    "progress": "Design alongside vertex-budget so a search improvement can be learned."
+    "test": "Round-trip simultaneous alternatives per cell, aliases, passes and symmetry transforms. Compare conditional losses and verified choices against the frozen ranker. See docs/ADAPTIVE_PRECISION.md.",
+    "progress": "Historical boards support reanalysis. A 24-weight correction trained on update 34 comparisons worked with a frozen network. The original cell targets still discard the distinction."
   },
   {
     "id": "root-students",
@@ -168,13 +170,33 @@
   {
     "id": "root-precision",
     "kind": "task",
-    "status": "Next",
+    "status": "Done",
     "bucket": "Generate",
     "effort": "M",
     "title": "Introduce nearby placements during search",
     "why": "The fixed root cannot refine a promising placement after seeing its replies.",
-    "test": "Try perturbations at several scales, exact legal projections and points near cuts or narrow passages. Replace some simulations within a 3,000 budget. Test a learned within-cell offset if the grid loses verified gains.",
-    "progress": "Local perturbations gained 0.0121 vs the original set. First compare exact legal vertices at equal time, then test perturbations as an additional source."
+    "test": "Compare generic neighbour snapping, a trained within-cell scorer and three levels of zoom at fixed root width and simulations. Measure CPU time, batched throughput, target coverage and one paired pilot.",
+    "result": "2026-12-13. The ranked version won 90–54 with update 36 at 200 simulations. All variants retained 32 of 92 selected targets. Zoom took more CPU with no resolved gain over ranking. See evaluation/PRECISION.md."
+  },
+  {
+    "id": "precision-routing",
+    "kind": "task",
+    "status": "Next",
+    "bucket": "Generate",
+    "effort": "M",
+    "title": "Find promising cells for precise moves before cutting to 32",
+    "why": "On 231 earlier targets, snapping offered 91 in the top 32 cells and 125 in the top 64. Ranking retained 72 and 98 respectively before any pruning back to 32. See evaluation/PRECISION.md.",
+    "test": "Score a larger shortlist before spending simulations. Measure coverage after each cutoff and search utility on fresh boards at fixed work. Compare to original cells, simple snapping and ranked snapping. Track CPU cost and whole-search throughput by board."
+  },
+  {
+    "id": "precision-conditional",
+    "kind": "task",
+    "status": "Next",
+    "bucket": "Train",
+    "effort": "M",
+    "title": "Learn when to zoom and which direction to move",
+    "why": "The radial ranker loses orientation and context. Greedy zoom revised 77% of placements with little evidence of extra value.",
+    "test": "Train on independent replay comparisons. Add directional offsets and global context, then compare against local rerendering. Measure held-out utility per depth, cost and retained choices. Reserve a global refit and matched-time multi-seed arena for a clear improvement over both snapping controls."
   },
   {
     "id": "root-regions",

@@ -47,8 +47,8 @@ struct Args {
     /// Collect conditional comparisons from the top eight destination cells.
     #[arg(long,conflicts_with_all=["continuations","reserve","discover"])]
     precision_labels: bool,
-    /// Compare equal-budget roots, or run one method alone for throughput.
-    #[arg(long,value_parser=["all","center","snap","ranked","zoom"], conflicts_with_all=["continuations","reserve","discover","precision_labels"])]
+    /// Compare equal-budget roots, time one method or measure target coverage.
+    #[arg(long,value_parser=["all","center","snap","ranked","zoom","coverage"], conflicts_with_all=["continuations","reserve","discover","precision_labels"])]
     precision_test: Option<String>,
 }
 
@@ -74,6 +74,9 @@ fn recheck(row: &Value, evaluator: &dyn Evaluator, args: &Args) -> Value {
     let budget = args.budget;
     let p = position(row);
     if let Some(mode) = &args.precision_test {
+        if mode == "coverage" {
+            return precision::coverage(&p, row, evaluator);
+        }
         return precision::trial(&p, row, evaluator, budget, mode);
     }
     if args.precision_labels {

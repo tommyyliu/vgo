@@ -25,14 +25,24 @@ fn force(p: &Position, a: Action, n: u32, seed: u64, evaluator: &dyn Evaluator) 
     }
 }
 
-pub(super) fn labels(p: &Position, row: &Value, evaluator: &dyn Evaluator, budget: u32) -> Value {
+fn proposals(
+    p: &Position,
+    row: &Value,
+    evaluator: &dyn Evaluator,
+    considered: usize,
+) -> vgo_search::SearchResult {
     let seed = row["seed"].as_u64().unwrap();
     let mut config = search_config(1, 16, 0., 0, 1, 321, 0., 6.);
     config.gumbel = Some(GumbelConfig {
-        considered: 32,
+        considered,
         ..GumbelConfig::play()
     });
-    let root = search_with_evaluator(p, config, seed, evaluator).unwrap();
+    search_with_evaluator(p, config, seed, evaluator).unwrap()
+}
+
+pub(super) fn labels(p: &Position, row: &Value, evaluator: &dyn Evaluator, budget: u32) -> Value {
+    let seed = row["seed"].as_u64().unwrap();
+    let root = proposals(p, row, evaluator, 32);
     let mut cells = vec![];
     for (i, c) in root.children.iter().enumerate() {
         let Action::Place(base) = c.action else {
@@ -66,8 +76,14 @@ pub(super) fn labels(p: &Position, row: &Value, evaluator: &dyn Evaluator, budge
         let labels: Vec<_> = actions
             .iter()
             .map(|&q| {
-                json!({"xy":[q.x,q.y],"x":local_features(p,q),
-            "q":force(p,Action::Place(q),budget,seed^0x76543210fedcba98,evaluator)})
+                let value = force(
+                    p,
+                    Action::Place(q),
+                    budget,
+                    seed ^ 0x76543210fedcba98,
+                    evaluator,
+                );
+                json!({"xy":[q.x,q.y], "x":local_features(p,q), "q":value})
             })
             .collect();
         cells.push(json!({"snap_count":ns,"moves":labels}));
@@ -131,6 +147,44 @@ pub(super) fn trial(
             );
         }
         out[name] = entry;
+    }
+    out
+}
+
+/// Locate earlier selected targets after ranking the whole board independently.
+/// A hit near a cell boundary can come from a neighbouring destination.
+pub(super) fn coverage(p: &Position, row: &Value, evaluator: &dyn Evaluator) -> Value {
+    use vgo_search::precision::Refinement;
+    let vertex = &row["vertex"];
+    let coord = |i: usize| {
+        vertex[i]
+            .as_str()
+            .expect("use vertex_pairs.py data")
+            .parse::<f64>()
+            .unwrap()
+    };
+    let target = Point::new(coord(0), coord(1));
+    let cell = |q: Point| ((q.x * 128.) as usize, (q.y * 128.) as usize);
+    let hits = |q: Point| q.distance(target) < 1e-4 * p.radius();
+    let mut out = json!({"game":row["game"],"ply":row["ply"]});
+    let root = proposals(p, row, evaluator, 512);
+    for (i, c) in root.children.iter().take(512).enumerate() {
+        let Action::Place(base) = c.action else {
+            continue;
+        };
+        let patch = Patch::new(p, (128, 128), base);
+        for (key, found) in [
+            ("rank", cell(base) == cell(target)),
+            ("offered", patch.proposals().iter().any(|q| hits(q.point))),
+            ("center", hits(base)),
+            ("snap", hits(patch.choose(Refinement::Snap))),
+            ("ranked", hits(patch.choose(Refinement::Ranked))),
+            ("zoom", hits(patch.choose(Refinement::Zoom))),
+        ] {
+            if found && out[key].is_null() {
+                out[key] = json!(i + 1);
+            }
+        }
     }
     out
 }

@@ -18,3 +18,9 @@ The goal is stronger play for a fixed amount of thinking and learning time. Keep
 * **Playing strength.** Select one candidate after the cheap comparisons. Run one paired pilot against the existing bot at matched resources. An inconclusive pilot warrants investigating the bottleneck. Commit to a full global refit and longer arena only when the candidate improves verified decisions, fits the throughput budget, and the pilot supports a practical gain. Use the same replay, multiple training seeds, paired colours, distinct match seeds and equal time. Require results by board before adoption. Avoid a full train and arena for each ablation.
 
 The [discovery study](../evaluation/DISCOVERY.md) motivated this work. The next constraint is whether the extra precision can survive the search budget and the learning interface.
+
+## First checkpoint, 13 December 2026
+
+The [first pilot](../evaluation/PRECISION.md) kept one placement per cell and trained a small local scorer on fresh comparisons from existing replay. It won 90 of 144 games at 200 simulations with the update 36 network frozen. In the position screen, simple expanded snapping captured most of the measured gain. The top 32 policy cells excluded 53 of 92 earlier targets before any finer placement was considered.
+
+Across the 231 earlier targets, a 64-action shortlist gave 125 hits in the available snap proposals, up from 91 at 32. Next prune those 64 to the same 32 search slots and measure how often the added options survive. Compare local direction and context features against the current radial scorer. Reserve the next global training run for a method that demonstrates an advantage over both the current scorer and simple snapping on fresh positions at comparable throughput. A multi-seed, equal-time arena at the intended play budget remains the adoption test.
