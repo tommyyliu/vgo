@@ -155,12 +155,24 @@ fn probes(position: &Position, disks: &[(Point, f64)]) -> Vec<Point> {
     out
 }
 
+/// Which point stands for a cut set. Every point of a face makes the same
+/// cut, but not the same next move possible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Representative {
+    /// The probe farthest from every disk boundary: the middle of the face.
+    Deep,
+    /// The probe closest to touching a stone or the inset wall: a solid cut.
+    Contact,
+}
+
 /// One point for each distinct set of the opponent's links that the mover can
-/// cut with a single stone and that no legal grid placement cuts. The point
-/// is the probe farthest from every disk boundary, so it lies well inside its
-/// face where the face allows.
+/// cut with a single stone and that no legal grid placement cuts.
 #[must_use]
-pub fn uncovered_cut_sets(position: &Position, grid: &FineGrid) -> Vec<Point> {
+pub fn uncovered_cut_sets(
+    position: &Position,
+    grid: &FineGrid,
+    representative: Representative,
+) -> Vec<Point> {
     let mover = position.to_move();
     let stones = position.stones();
     let links: Vec<Link> = vgo_core::cut_witnesses(position)
@@ -214,13 +226,26 @@ pub fn uncovered_cut_sets(position: &Position, grid: &FineGrid) -> Vec<Point> {
             && (0.0..=1.0).contains(&q.y)
             && is_legal_placement(position, q.x, q.y)
     };
+    let r = position.radius();
+    // Higher is preferred. Contact: minus the gap to the nearest stone or wall.
+    let preference = |q: Point, depth: f64| match representative {
+        Representative::Deep => depth,
+        Representative::Contact => {
+            let stone = stones
+                .iter()
+                .map(|s| (q.x - s.x).hypot(q.y - s.y) - 2.0 * r)
+                .fold(f64::INFINITY, f64::min);
+            let wall = (q.x - r).min(1.0 - r - q.x).min(q.y - r).min(1.0 - r - q.y);
+            -stone.min(wall)
+        }
+    };
     for q in probes(position, &disks) {
         if !legal(&q) {
             continue;
         }
         let depth = margin(q);
         if depth > AMBIGUOUS {
-            offer(q, depth);
+            offer(q, preference(q, depth));
         }
     }
     // Exact witnesses: a tight cut may be a single point, on a boundary.
@@ -228,7 +253,7 @@ pub fn uncovered_cut_sets(position: &Position, grid: &FineGrid) -> Vec<Point> {
         if let Some(w) = l.detail.witness
             && legal(&w)
         {
-            offer(w, 0.0);
+            offer(w, preference(w, 0.0));
         }
     }
     let mut out: Vec<(Vec<u32>, Point)> = classes.into_iter().map(|(k, (_, q))| (k, q)).collect();
@@ -304,7 +329,7 @@ mod tests {
                 .into_iter()
                 .map(|q| key(&p, q))
                 .collect();
-            let offered: Vec<_> = uncovered_cut_sets(&p, &grid)
+            let offered: Vec<_> = uncovered_cut_sets(&p, &grid, Representative::Deep)
                 .into_iter()
                 .map(|q| {
                     assert!(is_legal_placement(&p, q.x, q.y));

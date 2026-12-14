@@ -24,8 +24,10 @@ pub enum VertexSource {
     /// Every distinct set of the opponent's links one stone can cut that no
     /// grid placement cuts, from the arrangement of the cut disks (see
     /// [`super::arrangement`]), plus the sharp witnesses of the mover's own
-    /// links, for defence.
+    /// links, for defence. Each set is represented by its deepest point.
     CutSets,
+    /// The same sets, each represented by its point closest to contact.
+    CutSetsContact,
 }
 
 impl VertexSource {
@@ -35,19 +37,25 @@ impl VertexSource {
             return position.legal_index().vertices().to_vec();
         }
         let mut points: Vec<Point> = Vec::new();
-        if self == Self::CutSets {
-            points = super::arrangement::uncovered_cut_sets(position, grid);
+        if matches!(self, Self::CutSets | Self::CutSetsContact) {
+            use super::arrangement::{Representative, uncovered_cut_sets};
+            let representative = if self == Self::CutSets {
+                Representative::Deep
+            } else {
+                Representative::Contact
+            };
+            points = uncovered_cut_sets(position, grid, representative);
         }
         for (link, detail) in vgo_core::cut_witnesses(position) {
             let own = position.stones()[link.a].color == position.to_move();
-            if self == Self::CutSets && !own {
+            if matches!(self, Self::CutSets | Self::CutSetsContact) && !own {
                 continue;
             }
             let w = detail.witness.expect("a cut has a witness");
             if points.contains(&w) {
                 continue;
             }
-            if matches!(self, Self::Sharp | Self::CutSets) {
+            if matches!(self, Self::Sharp | Self::CutSets | Self::CutSetsContact) {
                 let (a, b) = (position.stones()[link.a], position.stones()[link.b]);
                 let half = (a.x - b.x).hypot(a.y - b.y) / 2.0;
                 if grid
