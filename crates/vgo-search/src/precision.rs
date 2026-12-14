@@ -3,6 +3,7 @@
 //! The policy selects the destination cell. All probes compete for its single
 //! slot. They never enter the prior or the tree as independent draws.
 use vgo_core::{Point, Position, nearest_legal_placement_indexed_within};
+pub mod routing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Refinement {
@@ -11,6 +12,8 @@ pub enum Refinement {
     Snap,
     Ranked,
     Zoom,
+    /// Rank local snaps, then prune a wider shortlist.
+    Routed(routing::Routing),
 }
 
 /// Dimensionless radial features of the three closest stones of either colour
@@ -181,16 +184,15 @@ impl Patch<'_> {
                 .point;
         }
         self.rank(&probes, if mode == Refinement::Zoom { 3 } else { 0 })
+            .0
     }
 
-    fn rank(&self, probes: &[Probe], levels: u32) -> Point {
-        let value = |q| {
-            local_features(self.position, q)
-                .iter()
-                .zip(WEIGHTS)
-                .map(|(feature, w)| feature * w)
-                .sum::<f64>()
-        };
+    fn ranked(&self) -> (Point, f64) {
+        self.rank(&self.proposals(), 0)
+    }
+
+    fn rank(&self, probes: &[Probe], levels: u32) -> (Point, f64) {
+        let value = |q| routing::radial_value(&local_features(self.position, q));
         let initial = value(self.original);
         let mut best = (self.original, initial);
         for a in &probes[1..] {
@@ -222,9 +224,9 @@ impl Patch<'_> {
             address = q;
         }
         if best.1 - initial > 0.005 {
-            best.0
+            (best.0, best.1 - initial)
         } else {
-            self.original
+            (self.original, 0.)
         }
     }
 }

@@ -3,12 +3,17 @@
 //! candidates in the same output record, including the explicit pass.
 #![forbid(unsafe_code)]
 
+#[path = "recheck/board.rs"]
+mod board;
+use board::position;
 #[path = "recheck/continuations.rs"]
 mod continuations;
 #[path = "recheck/discovery.rs"]
 mod discovery;
 #[path = "recheck/precision.rs"]
 mod precision;
+#[path = "recheck/teacher.rs"]
+mod teacher;
 
 use clap::Parser;
 use serde_json::{Value, json};
@@ -19,7 +24,7 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use vgo_core::{Color, Phase, Position, Stone};
+use vgo_core::{Color, Phase};
 use vgo_inference::{
     BatchedEvaluatorPool, BrokerConfig, OnnxBatchService, OnnxProvider, OnnxServiceConfig,
 };
@@ -47,37 +52,31 @@ struct Args {
     /// Collect conditional comparisons from the top eight destination cells.
     #[arg(long,conflicts_with_all=["continuations","reserve","discover"])]
     precision_labels: bool,
+    /// Collect root-wide forced choices for routing before Gumbel.
+    #[arg(long, conflicts_with_all=["continuations","reserve","discover","precision_labels","precision_test"])]
+    routing_labels: bool,
     /// Compare equal-budget roots, time one method or measure target coverage.
-    #[arg(long,value_parser=["all","center","snap","ranked","zoom","coverage"], conflicts_with_all=["continuations","reserve","discover","precision_labels"])]
+    #[arg(long,value_parser=["all","center","snap","ranked","zoom","coverage","teacher","cpu","transfer","routes","shortlists","widths","gain128","gain256","gain512","gain","mean","upside"], conflicts_with_all=["continuations","reserve","discover","precision_labels"])]
     precision_test: Option<String>,
-}
-
-fn position(row: &Value) -> Position {
-    let number = |x: &Value| x.as_str().unwrap().parse::<f64>().unwrap();
-    let color = |x: &Value| match x.as_u64() {
-        Some(0) => Color::Black,
-        Some(1) => Color::White,
-        _ => panic!("invalid colour"),
-    };
-    let stones = row["stones"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| Stone::new(number(&s[0]), number(&s[1]), color(&s[2])))
-        .collect();
-    Position::new(number(&row["radius"]), stones, color(&row["turn"]))
-        .with_komi(number(&row["komi"]))
-        .with_passes(row["passes"].as_u64().unwrap().try_into().unwrap())
 }
 
 fn recheck(row: &Value, evaluator: &dyn Evaluator, args: &Args) -> Value {
     let budget = args.budget;
     let p = position(row);
     if let Some(mode) = &args.precision_test {
+        if mode == "teacher" {
+            return teacher::run(&p, row, evaluator, args.budget);
+        }
+        if mode == "cpu" {
+            return precision::cpu(&p, row, evaluator);
+        }
         if mode == "coverage" {
             return precision::coverage(&p, row, evaluator);
         }
         return precision::trial(&p, row, evaluator, budget, mode);
+    }
+    if args.routing_labels {
+        return precision::routing_labels(&p, row, evaluator, args.budget);
     }
     if args.precision_labels {
         return precision::labels(&p, row, evaluator, args.budget);

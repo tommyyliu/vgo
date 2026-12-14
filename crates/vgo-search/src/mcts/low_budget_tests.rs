@@ -356,6 +356,7 @@ fn search_options_parse_and_reject_mistakes() {
         "gumbel-noise=1",
         "gumbel-refine=zoom",
         "gumbel=8,gumbel-refine=unknown",
+        "gumbel=8,gumbel-refine=gain7",
         "bogus",
         "fpu=-1",
         "fpu=x",

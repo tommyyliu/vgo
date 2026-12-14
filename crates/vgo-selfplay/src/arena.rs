@@ -128,7 +128,7 @@ struct Arguments {
     /// Low-budget search options, comma-separated: `fpu=R`, `top=K`,
     /// `prior-ties`, `gumbel=M` with `gumbel-noise=S`, `gumbel-visit-offset=C`,
     /// `gumbel-value-scale=C`, `gumbel-raw-values`, and experimental
-    /// `gumbel-refine=snap|ranked|zoom` with a positive coarse pool. See
+    /// `gumbel-refine=snap|ranked|zoom|gain|gainN|mean|upside` with a positive coarse pool. See
     /// `SearchConfig::apply_options`. Empty is the plain search.
     #[arg(long, default_value = "")]
     search_options: String,

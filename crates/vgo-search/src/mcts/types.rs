@@ -150,7 +150,9 @@ impl SearchConfig {
     ///   `gumbel-value-scale=C` and `gumbel-raw-values` adjust it
     ///
     /// - `gumbel-refine=snap|ranked|zoom` changes only the continuous
-    ///   placement in selected cells. Use with a positive coarse pool.
+    ///   placement in selected cells. The gain, mean and upside modes also
+    ///   prune a wider shortlist. Use gainN to inspect N placements.
+    ///   All modes need a positive coarse pool.
     ///
     /// # Errors
     /// An unknown option, a malformed or out-of-range number, or a `gumbel-`
@@ -209,12 +211,30 @@ impl SearchConfig {
                 "top" => self.root_top_candidates = count(key, value)?,
                 "prior-ties" if value.is_none() => self.prior_tie_break = true,
                 "gumbel-refine" => {
-                    use crate::precision::Refinement;
-                    adjust(&mut gumbel, key)?.refinement = match value {
+                    use crate::precision::{Refinement, routing::Routing};
+                    let root = adjust(&mut gumbel, key)?;
+                    root.refinement = match value {
                         Some("snap") => Refinement::Snap,
                         Some("ranked") => Refinement::Ranked,
                         Some("zoom") => Refinement::Zoom,
-                        _ => return Err("gumbel-refine needs snap, ranked or zoom".into()),
+                        Some("gain") => {
+                            Refinement::Routed(Routing::Gain(root.considered.saturating_mul(2)))
+                        }
+                        Some(s) if s.starts_with("gain") => {
+                            let width = count(key, s.strip_prefix("gain"))?;
+                            if width < root.considered {
+                                return Err("gain shortlist must cover the search width".into());
+                            }
+                            Refinement::Routed(Routing::Gain(width))
+                        }
+                        Some("mean") => Refinement::Routed(Routing::Mean),
+                        Some("upside") => Refinement::Routed(Routing::Upside),
+                        _ => {
+                            return Err(
+                                "gumbel-refine needs snap, ranked, zoom, gain, mean or upside"
+                                    .into(),
+                            );
+                        }
                     };
                 }
                 "gumbel-noise" => adjust(&mut gumbel, key)?.noise_scale = number(key, value)?,

@@ -52,11 +52,12 @@ def main():
     p.add_argument("--exe", type=Path, default=Path("target/release/examples/recheck"))
     p.add_argument("--workers", type=int, default=32)
     p.add_argument("--budget", type=int, default=200)
+    p.add_argument("--methods", nargs="+", default=METHODS)
     args = p.parse_args()
     rows = list(records(args.sample))
     if len(rows) < 2 * args.workers:
         raise ValueError("Not enough positions to warm up")
-    for method in (*METHODS, *reversed(METHODS)):
+    for method in (*args.methods, *reversed(args.methods)):
         print(json.dumps(measure(args, method, rows * 2)), flush=True)
 
 
