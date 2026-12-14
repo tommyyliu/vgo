@@ -118,8 +118,8 @@
     "effort": "M",
     "title": "Give a few root slots to the cuts the grid cannot make",
     "why": "In the 231 discovery positions, every measured gain from exact vertices came with a change in links. Where a vertex and its grid projection change the same links, exactness gained 0.00 ± 0.17. Cutting placements reach their extremes at legal-set vertices [A19].",
-    "test": "gumbel-vertices=8 with gumbel-vertex-source=sharp offers a median of 2 exact cut witnesses per position. Confirm on the intended play budget with more seeds and another checkpoint, measure small boards at 800 simulations, then test in self-play generation.",
-    "progress": "2026-12-13, branch vertex-slots. Against ranked at 800 simulations on the large board, cut slots won 33–15 and then 55–41 on fresh seeds. Sharp cuts won 58–38 (0.50–0.70), and cuts on top of gain256 won 61–35. At 200 simulations every source was even or worse, and all-vertex sources lost on the small board. See evaluation/VERTICES.md."
+    "test": "Cut witnesses (gumbel-vertex-source=cuts) and the sharp subset that no nearby grid placement can make (sharp, median 2 per position) are both candidates. Settle cuts against sharp with more seeds and another checkpoint at the intended play budget, including small boards at 800 simulations, then test in self-play generation.",
+    "progress": "2026-12-13, branch vertex-slots. Against ranked at 800 simulations on the large board, cut slots won 33–15 and then 55–41 on fresh seeds, and sharp won 58–38. On top of gain256, cuts won 61–35 and sharp scored 48–48. At 200 simulations every source was even or worse, and all-vertex sources lost on the small board. See evaluation/VERTICES.md."
   },
   {
     "id": "vertex-encoding",

@@ -61,7 +61,9 @@ Pooled, cut slots won 88–56 (61%) on the large board at 800 simulations. Sharp
 
 **Sharp cuts on the other boards at 800 simulations.** With seeds 9500000 + 1000U and 24 pairs, they scored 24–24 on the small board and 28–20 on the medium. Sharp cuts are the only source that was even or better on every board at 800 simulations.
 
-ON_G256_SHARP
+**Sharp cuts on top of the routing shortlist.** With the same `gain256` setup and seeds as the cuts run, sharp cuts scored 48–48 (0.40–0.60). All cuts won 61–35 there. One possible reason is that snapping across 256 cells already reaches many sharp points, leaving the non-sharp witnesses as the addition. The two intervals barely overlap, so the difference may also be noise.
+
+**Which source.** Against `ranked`, cuts and sharp cuts did about equally well on the large board at 800 simulations, at 55–41 and 58–38. Against `gain256`, only cuts helped. Sharp cuts are cheaper and were even on the small board, but each board result rests on 48 games. The choice between them is open.
 
 ## What the moves did
 
@@ -77,7 +79,7 @@ ON_G256_SHARP
 
 1. Exactness pays only through rule events. The value of an exact point comes from a link it cuts, or a cut it prevents, that no grid placement nearby can match. The engine already enumerates those points exactly.
 2. Offering them at the root is not enough at a 200-simulation budget. Ranked by a neighbouring cell's logit, the points compete for 32 slots under priors the network was never trained to give them. On small boards, where cuts are rare, the displaced cells cost more than the points add.
-3. The large board with 800 simulations is where they pay. The board has the most tactical content and the search has the budget to check a cut. That board is also half of self-play generation.
+3. The large board with 800 simulations is where they pay, in four separate matches against two baselines, three of them with intervals that exclude an even score. The board has the most tactical content and the search has the budget to check a cut. That board is also half of self-play generation.
 4. The policy is the bottleneck. The search can evaluate a cut when it sees one, but the network cannot propose or rank one. The next step is a policy that scores exact candidates directly, trained on search targets over exact children. See [the long-term plan](../docs/ADAPTIVE_PRECISION.md).
 
 ## Reproduction
