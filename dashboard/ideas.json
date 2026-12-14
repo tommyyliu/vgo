@@ -113,15 +113,13 @@
   {
     "id": "vertex-budget",
     "kind": "task",
-    "status": "Later",
+    "status": "Next",
     "bucket": "Generate",
     "effort": "M",
-    "title": "Keep explicit intersection proposals as a diagnostic control",
-    "why": "The largest gain in the coverage experiment came from exact legal intersections. The original screen had extra search.",
-    "test": "Mix policy-ranked vertices into 32 slots while retaining pass. Compare several slot counts at equal simulations, then test the best candidate in multi-seed colour-swapped equal-time matches on each board. Measure throughput and avoid double-counting prior mass in shared cells.",
-    "progress": "Generic expanded snapping reached 230 of 231 earlier targets before ranking. The first ranked pilot won 90 of 144 games. See evaluation/PRECISION.md.",
-    "held": "Needs more evidence",
-    "revisit": "If generic projections still miss important moves after improving which cells receive local search."
+    "title": "Give a few root slots to the cuts the grid cannot make",
+    "why": "In the 231 discovery positions, every measured gain from exact vertices came with a change in links. Where a vertex and its grid projection change the same links, exactness gained 0.00 ± 0.17. Cutting placements reach their extremes at legal-set vertices [A19].",
+    "test": "Cut witnesses (gumbel-vertex-source=cuts) and the sharp subset that no nearby grid placement can make (sharp, median 2 per position) are both candidates. Settle cuts against sharp with more seeds and another checkpoint at the intended play budget, including small boards at 800 simulations, then test in self-play generation.",
+    "progress": "2026-12-13, branch vertex-slots. Against ranked at 800 simulations on the large board, cut slots won 33–15 and then 55–41 on fresh seeds, and sharp won 58–38. On top of gain256, cuts won 61–35 and sharp scored 48–48. At 200 simulations every source was even or worse, and all-vertex sources lost on the small board. See evaluation/VERTICES.md."
   },
   {
     "id": "vertex-encoding",
@@ -133,6 +131,17 @@
     "why": "229 of 231 vertex projections remained in the same cell. Their target indices cannot express the distinction.",
     "test": "Round-trip simultaneous alternatives per cell, aliases, passes and symmetry transforms. Compare conditional losses and verified choices against the frozen ranker. See docs/ADAPTIVE_PRECISION.md.",
     "progress": "Historical boards support reanalysis. A 24-weight correction trained on update 34 comparisons worked with a frozen network. The original cell targets still discard the distinction."
+  },
+  {
+    "id": "exact-candidate-policy",
+    "kind": "task",
+    "status": "Next",
+    "bucket": "Train",
+    "effort": "L",
+    "title": "Score exact rule-event candidates with the policy",
+    "why": "The search values a cut when it sees one, but a grid policy cannot propose one. Exact candidates ranked by a neighbouring cell's logit lost or tied at 200 simulations. They gained only where the search could afford to check them.",
+    "test": "Enumerate the cut witnesses (vgo_core::cut_witnesses) at each root. Score each with trunk features sampled at its exact coordinate plus what it touches, in one softmax with the cells and pass. Train on completed-Q targets over exact children. Identify a candidate by its stones rather than coordinates, so symmetry transforms recompute it exactly. Compare against sharp slots ranked by neighbour logit at 200 and 800 simulations.",
+    "progress": "Depends on vertex-encoding for exact actions in replay."
   },
   {
     "id": "root-students",

@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where can Voronoi Go improve?</title>
+<link rel="stylesheet" href="report.css">
+<style>
+  .contents strong { display:block; margin-top:20px; color:var(--ink); font-size:12px }
+  .contents ol { margin-top:6px }
+  .map td:first-child { font-weight:600; width:22% }
+  .map td:nth-child(2) { width:39% }
+  .map td { padding-block:11px }
+  .map .group th { padding-top:16px; color:var(--accent-ink); font-weight:650 }
+  .mix { display:grid; gap:10px; margin:18px 0 }
+  .mix div { display:grid; grid-template-columns:110px 1fr; gap:10px; font-size:14px; align-items:center }
+  .mix span { display:flex; height:29px; gap:2px }
+  .mix i { display:grid; place-items:center; font:600 13px system-ui; color:white; background:#1964ab; border-radius:3px }
+  .mix i:nth-child(2) { background:#65717f }
+  .mix i:nth-child(3) { background:#08735b }
+  details { margin:12px 0; border-top:1px solid var(--line); padding-top:10px }
+  summary { cursor:pointer; font-weight:600; color:var(--accent-ink); margin-bottom:8px }
+  @media(max-width:600px) {
+    .map, .map :is(tbody,tr,td,th) { display:block; width:auto!important }
+    .map thead { display:none }
+    .map td { padding:3px 0; border:0 }
+    .map td:first-child { padding-top:12px }
+    .map td:last-child { padding-bottom:12px; border-bottom:1px solid var(--line); color:var(--ink-2) }
+    .map .group th { padding-left:0 }
+    .mix div { grid-template-columns:1fr; gap:3px }
+    .mix i { font-size:11px }
+  }
+  @media print { .contents {display:none} .frame {display:block} tr, .steps li, figure { break-inside:avoid } }
+</style>
+</head>
+<body>
+<div class="frame">
+<nav class="contents" aria-label="Contents">
+  <a class="back" href="/#reports">← Dashboard</a>
+  <strong>What counts as progress</strong>
+  <ol>
+    <li><a href="#goals">Three outcomes</a></li>
+    <li><a href="#dimensions">Dimensions and measures</a></li>
+    <li><a href="#diagnosis">Where a move goes wrong</a></li>
+  </ol>
+  <strong>What we know</strong>
+  <ol>
+    <li><a href="#evidence">The mixed-board run</a></li>
+    <li><a href="#limits">Limits of the evidence</a></li>
+  </ol>
+  <strong>What to try</strong>
+  <ol>
+    <li><a href="#first">First experiments</a></li>
+    <li><a href="#next">Conditional experiments</a></li>
+    <li><a href="#decision">How to decide</a></li>
+    <li><a href="#sources">Data and sources</a></li>
+  </ol>
+</nav>
+<main>
+<header>
+  <div class="eyebrow"><span class="pill">Project review</span><span>13 Dec 2026 · Through update 34</span></div>
+  <h1>Where can Voronoi Go improve?</h1>
+  <p class="lede">A player can gain strength while games get harder to finish. A faster training loop can keep teaching the same mistake. Which gains would we notice at the board, and how would we know what caused them?</p>
+</header>
+<section class="brief" id="goals">
+  <h2>Three outcomes worth tracking separately</h2>
+  <ul>
+    <li><strong>A good game.</strong> People can predict the consequences of a move, find interesting replies and bring a game to a satisfying end.</li>
+    <li><strong>A useful opponent.</strong> The bot plays well at the time limit and difficulty people choose, across board sizes and devices.</li>
+    <li><strong>A productive research project.</strong> We learn which ideas work, reproduce the result and get the improvement into a playable build at reasonable cost.</li>
+  </ul>
+</section>
+<p>Keep separate scores for these outcomes. A change to the rules changes the game being measured. A change to a model can improve strength on one board and erase it on another. A better teaching interface might leave every arena result unchanged.</p>
+
+<h2 id="dimensions">Dimensions and measures</h2>
+<p>Read each row as a question we can answer independently. The last column gives evidence to collect. Human experience and research productivity have little direct measurement here, so those entries are proposed measures.</p>
+<table class="map">
+<thead><tr><th>Dimension</th><th>What could be better?</th><th>What would tell us?</th></tr></thead>
+<tbody>
+<tr class="group"><th colspan="3">The game and the people playing it</th></tr>
+<tr><td>Game design</td><td>Does each side have meaningful choices from opening to endgame?</td><td>Colour advantage at fixed komi, opening diversity, plausible replies, comebacks and human reports of forced play.</td></tr>
+<tr><td>Ending quality</td><td>Do players know when to pass? Can play continue indefinitely without progress?</td><td>Natural endings, repeated positions, time after the last consequential move and winner changes with more play.</td></tr>
+<tr><td>Understanding</td><td>Can someone predict a cut, capture, self-capture or score change?</td><td>Accuracy on unseen positions, time to explain an unexpected removal and transfer after a lesson.</td></tr>
+<tr><td>Control and review</td><td>Can a player place a stone precisely, inspect a variation and return to the same position?</td><td>Unintended snaps, corrections, successful replay and variation tasks on mouse, touch and keyboard.</td></tr>
+<tr class="group"><th colspan="3">Trust in the game state</th></tr>
+<tr><td>Rules and mathematics</td><td>Are the two rulesets explicit, and do the proofs cover the predicates actually used?</td><td>Known differences on the same board, assumptions behind shortcuts and open numerical cases.</td></tr>
+<tr><td>Engine fidelity</td><td>Do boundary cases survive different implementations and serialization?</td><td>First divergent move, captures, passes and score in native, browser and reference replays under the same rules.</td></tr>
+<tr class="group"><th colspan="3">Decision quality</th></tr>
+<tr><td>State representation</td><td>Can the model distinguish positions with different tactical consequences?</td><td>Errors on near-identical boards separated by a legal sliver, a cut or a change in group survival.</td></tr>
+<tr><td>Action precision</td><td>Can the move generator express the useful point on a continuous board?</td><td>Reward lost to grid resolution or snapping, distinct legal outcomes per candidate and missed narrow placements.</td></tr>
+<tr><td>Policy</td><td>When a good move is available, does it enter the shortlist?</td><td>Recall of strong moves among the first 8, 16 and 32 proposals, allowing equivalent placements.</td></tr>
+<tr><td>Value and judgment</td><td>Can the model rank close alternatives and know when it is uncertain?</td><td>Pairwise ranking, reliability by predicted win probability, confident errors and pass errors near even scores.</td></tr>
+<tr><td>Search</td><td>Does looking further improve the chosen move? Does the improvement survive the clock?</td><td>Results relative to raw policy, changes of mind that pay off, missed replies, wins at equal time.</td></tr>
+<tr class="group"><th colspan="3">Learning and generalization</th></tr>
+<tr><td>Experience</td><td>Which states, opponents and styles does the learner encounter?</td><td>Independent games, openings and tactical situations per hour, exposure by board and phase, held-out opponents.</td></tr>
+<tr><td>Teaching signals</td><td>How trustworthy and informative are search targets, winners and final ownership?</td><td>Target agreement across repeat searches, sensitivity to the stopping rule, errors by label source.</td></tr>
+<tr><td>Learning dynamics</td><td>Does the network retain and combine skills as its own games change?</td><td>Improvement over several updates, forgetting on frozen tasks, seed variation and strength per training hour.</td></tr>
+<tr class="group"><th colspan="3">Delivery and research practice</th></tr>
+<tr><td>Runtime efficiency</td><td>What limits full games, training updates and a single move?</td><td>Seconds per game by phase, useful samples per hour, queue time, peak memory and energy or rental cost per result.</td></tr>
+<tr><td>Playable releases</td><td>Can people load the intended model, choose difficulty and trust the response?</td><td>Cold start, failed loads, 95th percentile move latency, timeouts, legal replies and strength by backend.</td></tr>
+<tr><td>Evidence</td><td>Can we tell a real gain from noise, a change of opponent or a broken comparison?</td><td>Missing matches, uncertainty by independent seed, coverage by board and reproducibility of a claimed win.</td></tr>
+<tr><td>Maintainability</td><td>How easily can someone reproduce a run, change a feature and ship it?</td><td>Clean setup time, manual steps, incompatible artifacts, duplicated settings and time from hypothesis to verdict.</td></tr>
+</tbody></table>
+
+<h2 id="diagnosis">Where a move goes wrong</h2>
+<p>Imagine a loss after missing a narrow cut. The same visible mistake can have several causes. Work backwards from the exact position before deciding what to change.</p>
+<ol>
+<li><strong>Was the cut real?</strong> Check the legal point and the resulting captures under the intended rules. A drawing of a link alone cannot settle the question.</li>
+<li><strong>Could the bot play it?</strong> Check whether any grid cell, after snapping, gives that tactical result. Even a perfect policy cannot choose a missing action.</li>
+<li><strong>Did it consider it?</strong> If the move was available but absent from the 32 candidates, inspect policy rank and how many slots went to nearly identical moves.</li>
+<li><strong>Did it understand the result?</strong> Insert the cut into the candidate set. If it still loses the comparison, check the child values and the opponent's best reply at increasing depth.</li>
+<li><strong>Did the player receive that choice?</strong> Check the actual checkpoint, search settings, clock and coordinates at the client. A strong arena move can disappear at any of those boundaries.</li>
+</ol>
+<p>Across all five steps, distinguish an isolated mistake from one that repeats because the training data rarely contain that situation. Compare small, intermediate and large boards, early and late play, close and decided games, and short and long time limits. Add the ruleset and device when relevant.</p>
+
+<h2 id="evidence">What 3,899 mixed-board games show</h2>
+<p>This snapshot covers 746,267 plies across three completed generation directories on 13 December. It describes this bot playing itself. We have no corresponding sample of human games here.</p>
+
+<h3>The board mix depends on what we count</h3>
+<figure>
+  <div class="legend">
+    <span><i style="background:#1964ab"></i>Small</span>
+    <span><i style="background:#65717f"></i>Intermediate</span>
+    <span><i style="background:#08735b"></i>Large</span>
+  </div>
+  <div class="mix">
+    <div>Games<span><i style="flex:26.8">26.8%</i><i style="flex:23.5">23.5%</i><i style="flex:49.7">49.7%</i></span></div>
+    <div>Simulations<span><i style="flex:9.5">9.5%</i><i style="flex:19.2">19.2%</i><i style="flex:71.4">71.4%</i></span></div>
+    <div>Policy rows<span><i style="flex:9.7">9.7%</i><i style="flex:19.1">19.1%</i><i style="flex:71.2">71.2%</i></span></div>
+    <div>Value labels<span><i style="flex:23.7">23.7%</i><i style="flex:24.3">24.3%</i><i style="flex:52">52.0%</i></span></div>
+  </div>
+  <figcaption>Counts before the training and validation split. The learner keeps a quarter of tail rows in expectation and uses at most 16 value labels per game. Rounded shares may sum to slightly over 100%.</figcaption>
+</figure>
+<p>Large boards produce longer games. Moving the game mix to address a weak small-board policy would also shift the value labels and generation cost. We can vary the weight of one loss separately. First determine whether a particular skill is weak.</p>
+
+<h3>Short and long games reach the cap differently</h3>
+<div class="scroll">
+<table>
+<thead><tr><th>Board group</th><th class="num">Games</th><th class="num">Natural end</th><th class="num">Random stop</th><th class="num">Ply cap</th><th class="num">Repeat found among capped</th></tr></thead>
+<tbody>
+<tr><td>Small</td><td class="num">1,043</td><td class="num">323</td><td class="num">74</td><td class="num">646 (62%)</td><td class="num">13 / 646 (2%)</td></tr>
+<tr><td>Intermediate</td><td class="num">918</td><td class="num">386</td><td class="num">91</td><td class="num">441 (48%)</td><td class="num">53 / 441 (12%)</td></tr>
+<tr><td>Large</td><td class="num">1,938</td><td class="num">982</td><td class="num">74</td><td class="num">882 (46%)</td><td class="num">393 / 882 (45%)</td></tr>
+</tbody></table>
+</div>
+<p class="tablenote">A repeat requires identical stone coordinates and colours, player to move and pass count at two stored positions in one game. Only 189,353 positions were stored. Longer games give more opportunities to detect repeats. These are lower bounds, and a repeat might have ended well before the cap.</p>
+<p>Only 1,691 games ended naturally. The other 2,208 were scored by area at a cap or random stop. The final search favoured the side that lost the cap award in just 12 of 1,969 capped games. Agreement with the award tells us little about what would happen if play continued. The learner has seen this stopping convention before.</p>
+
+<h3>Where search went</h3>
+<div class="tiles">
+  <div class="tile"><b>51.2%</b><span>of simulations on full searches outside the tail</span><small>3,000 per turn</small></div>
+  <div class="tile"><b>39.9%</b><span>on fast turns outside the tail</span><small>800 per turn, no direct policy row</small></div>
+  <div class="tile"><b>8.9%</b><span>on positions classified as likely decided</span><small>400 per turn</small></div>
+</div>
+<p>Halving the fast budget would save about 20% of simulations if trajectories stayed fixed. That is the size of the opportunity. Fast moves still determine later positions and winners, and a change in simulations need not translate proportionally into time saved.</p>
+<p>One diagnostic needs special care. In over 99% of retained rows, several moves tied for most visits. Gumbel search allocates visits in rounds. The learner uses a separate distribution derived from move values and policy logits, called completed Q. Its average total variation distance from normalized visits was <strong>0.76</strong> on a scale of 0 to 1. The logged <code>search_kl</code> compares visits with the prior. It cannot by itself tell us how much the policy target changed.</p>
+
+<h2 id="limits">What the current results establish</h2>
+<p>Against the same <code>strong-mixed</code> reference at 800 simulations per move, the six rated updates immediately before and after the switch to safe-link inputs scored as follows.</p>
+<div class="scroll"><table>
+<thead><tr><th>Training period</th><th class="num">1/18</th><th class="num">1/28</th><th class="num">1/38</th></tr></thead>
+<tbody>
+<tr><td>Updates 12–22 · radius</td><td class="num">57–15</td><td class="num">54–18</td><td class="num">25–47</td></tr>
+<tr><td>Updates 24–34 · safe links</td><td class="num">66–6</td><td class="num">68–4</td><td class="num">60–12</td></tr>
+</tbody></table></div>
+<p>The large-board reversal is encouraging. The checkpoints share a training history, the replay changed, and adjacent rating rounds reuse some seeds. There is no parallel radius run here. The separate matched offline test found a 0.073 drop in value mean squared error with safe links. The amount of playing strength attributable to that change remains open.</p>
+<p>We can also see a delivery gap in this checkout. The run exports nine channels. <code>scripts/play.sh</code> and the <code>web-bot</code> package assume seven. Meanwhile, the dashboard's default loop candidates omit the mixed run. A researcher, a local player and a browser player can each be looking at a different model.</p>
+
+<h2 id="first">First experiments</h2>
+<p>I would start with three independent efforts. The first makes subsequent results easier to trust. The other two address distinct problems visible in the records.</p>
+<h3>1. Follow one game from the rules to the browser</h3>
+<p><strong>Start small.</strong> Choose a dozen positions covering narrow legal gaps, simultaneous captures, revival after removal, a self-capture that counts as a pass, and a disputed ending. Include one intentional ruleset difference. Record the position, expected result, proof or reference, and a short explanation a player can check.</p>
+<ul>
+<li>Replay the applicable cases through Rust, the JavaScript reference and WebAssembly. Compare legal moves, resulting groups, area and pass state. Reduce each disagreement to its first divergent move.</li>
+<li>Use the same set to load a seven-channel and a nine-channel checkpoint in the arena, local launcher and browser. Read each layout from the export, verify the planes, then check legal replies and latency. Keep a clear unsupported-model error until a path works.</li>
+<li>Have the dashboard identify the run, revision, checkpoint, rules, search budget and completed matches on all three boards. Flag missing matches explicitly. Keep the old release runnable.</li>
+</ul>
+<p><strong>Decision.</strong> A new model is ready for player testing when a person can reproduce its identity and position on both clients, obtain a legal move within budget, and see any intentional rules difference explained.</p>
+
+<h3>2. Find out what happens beyond the cap</h3>
+<p>Instrument a small batch of fresh games to save every move and exact state at stopping points. Start with 50 capped games per board, sampling both close and wide margins. Include random stops separately. Continue with the same two players, random stops disabled, for up to another half of the original allowance. Mark unresolved games separately.</p>
+<ul>
+<li>Count winner flips, ownership changes, consecutive passes, recurring states and plies until resolution. Match observation lengths when comparing repetition. Weight estimates back to the observed margin mix.</li>
+<li>If winners change mainly in contested games, test extra time there. If a player keeps making progress until the cutoff, test the board's cap. If both sides repeat, compare alternative moves from the first repeat with unchanged rules.</li>
+<li>If results are stable but people find the ending tedious, try an explanation of passing and current territory in the client. A repetition rule would be a separate game-design study.</li>
+</ul>
+<p><strong>Decision.</strong> Change the training convention only if the follow-up shows a meaningful effect on outcomes, ownership labels or cost. Report natural endings separately so a shorter cap cannot masquerade as better play.</p>
+
+<h3>3. Measure which search decisions deserve more time</h3>
+<p>Freeze positions from the three board groups, three phases and two score bands. Start with 20 independent games per combination, one position each. Include ordinary positions alongside tactical failures. Run the same checkpoint at 400, 800 and 3,000 simulations with matched seeds.</p>
+<ul>
+<li>Log candidates, actual selection, prior on the candidate set, completed-Q target, top replies and elapsed time. Compare distributions on a common set of moves. Report missed candidates separately.</li>
+<li>First hold proposals fixed to isolate ranking, then let them vary to measure coverage. On disagreements, play paired continuations after each choice with independent seeds. A longer search is a useful comparator and can still be wrong.</li>
+<li>Compare a uniform reduction in fast-turn budget with spending those savings on positions where the shorter search often makes costly mistakes. Reserve a random sample of confident positions for deeper checks.</li>
+</ul>
+<p><strong>Decision.</strong> Test the winning schedule over whole games. For play, compare at equal time. For generation, compare the next models after equal total training and generation time. The best schedule may differ between those uses.</p>
+
+<h2 id="next">Which idea to try given the failure</h2>
+<p>These are alternative experiments. Pick a row when its symptom appears, so that a failed trial still tells us something.</p>
+
+<h3>If the game is hard to learn or enjoy</h3>
+<ul>
+<li><strong>Surprising captures.</strong> Turn the shared positions into short prediction puzzles. Compare the existing preview with a step-by-step explanation showing which edge changed, which groups lost their last contestable area, and the order of removals. Test learning on fresh positions with the help hidden.</li>
+<li><strong>Imprecise control.</strong> Try a magnified touch preview that shows the requested and snapped points. Ask players to reproduce target placements near a boundary. Measure corrections and completion time.</li>
+<li><strong>Uneven games.</strong> Compare colour-swapped openings at several fixed komi values, separating board size and skill level. Test difficulty presets against people as well as other bots. Track whether players finish games, want a rematch and can describe why they lost.</li>
+</ul>
+
+<h3>If the bot misses geometric tactics</h3>
+<ul>
+<li><strong>Unexpressible move.</strong> Refine a few promising cells locally, including points at legal boundaries. Compare against spending the same time on more ordinary candidates. Count distinct cut, capture and connection outcomes. Validate every point with the engine.</li>
+<li><strong>Missing proposal.</strong> Reserve a few root slots for geometrically distinct moves. Check whether a stronger reply search actually prefers the discoveries. If it does, use those examples to teach the policy. Watch for a loss of precision when several nearby points deserve separate consideration.</li>
+<li><strong>Misread position.</strong> Branch at update 23. Keep one radius control and add zero-initialized safe-link inputs to the other. Use identical replay, aligned training seeds and equal update counts for the first comparison. Then run independent self-play branches on equal total compute if the refit justifies it. Measure candidate recall, child ranking, arena strength and raster cost.</li>
+<li><strong>Missing context.</strong> Try training-only predictions of group survival, possible cuts or score distribution. Compare each with giving that fact as input, where available. A training-only signal could help a seven-channel player without extra work during a move. Evaluate cuttable links first on policy errors where the safe planes leave ambiguity. Their incremental value gain was unresolved.</li>
+</ul>
+
+<h3>If learning stalls or generalizes poorly</h3>
+<ul>
+<li><strong>One board regresses.</strong> Hold games and optimization steps fixed. Reweight the policy loss on that board alone, then compare against changing the game mix. Report all boards, including unseen intermediate radii, and preserve the value-label schedule.</li>
+<li><strong>Weak play against unfamiliar opponents.</strong> Evaluate against frozen older opponents, distinct search styles and human-created positions. If a specific blind spot recurs, branch some games from those situations and hold out entire opening families to check transfer.</li>
+<li><strong>Unstable judgments.</strong> Compare repeated searches of the same position with repeated training seeds. If the labels vary, test averaging or lowering the weight of unreliable targets. If the model varies on stable labels, compare the existing short-term value heads or per-head training schedules. Monitor policy quality and confidence errors together.</li>
+</ul>
+
+<h3>If correctness, speed or maintenance limits progress</h3>
+<ul>
+<li><strong>Geometry uncertainty.</strong> For open problem O1, generate narrow legal regions and compare the settled input against direct geometric witnesses. For O2, isolate which numerical tolerances change a move. Save counterexamples as fixtures. A proof or error bound is needed to close either question.</li>
+<li><strong>One slow path.</strong> Time board updates, raster, queue, inference and search across complete games on the current model. When CPU geometry dominates, measure safe-link cost by stone count before attempting reuse. When inference dominates, compare batches at equal wall time. Repeat on the browser CPU fallback and WebGPU separately.</li>
+<li><strong>Research overhead.</strong> Generate one run summary from the launcher, model manifest and actual matches. Include failed and missing cells, cost, per-board scores and the adoption decision. Link a dated finding to its evidence. Verify an interrupted run can resume and a teammate can reproduce one match from that summary.</li>
+</ul>
+
+<h2 id="decision">How to decide</h2>
+<ol class="steps">
+<li><div><h3>Define the win before running the trial</h3><p>Pick one primary outcome, a minimum useful difference, a cost ceiling and unacceptable regressions. For a browser release these could be game score at a fixed time limit, latency on the slowest supported device and no new illegal moves.</p></div></li>
+<li><div><h3>Use inexpensive tests to locate the problem</h3><p>Reuse frozen positions, compare paired decisions and resample whole games for uncertainty. For interface changes, counterbalance the order in which people try each version and use new positions for the second task.</p></div></li>
+<li><div><h3>Confirm the result under actual use</h3><p>For strength, use multiple training seeds and colour-swapped pairs with independent match seeds. Publish per-board intervals, stopping conditions and cost. Include a recent competitive opponent alongside the fixed reference. A nearly swept reference has little room to distinguish successors.</p></div></li>
+<li><div><h3>Keep the decision reversible</h3><p>Keep the prior checkpoint and release. Record what changed, what failed and what evidence would justify revisiting it. Larger models, wider replay and single-board training already have discouraging results at the tested budgets.</p></div></li>
+</ol>
+
+<h2 id="sources">Data and sources</h2>
+<p>This is a dated analysis at revision <code>1db2540</code>. The experiments above are proposals. Counts below use local artifacts, which are outside version control.</p>
+<details>
+<summary>Reconstruct the snapshot</summary>
+<p>Under <code>artifacts/mixed-rl-2026-12-06/run/</code>, select <code>games/gen-00000[012]-12130047-*/game-*/</code>. Read one <code>games.jsonl</code> and version 9 <code>dataset.vgo</code> per directory. Use board units equal to one divided by radius. Small is at most 18.5 and large is above 37.5. The middle group spans a range of sizes. In the arena, 1/28 is a single fixed size.</p>
+<p>Sum <code>search_budgets</code> over all plies, grouped by <code>tail_spans</code> first and <code>policy_eligible</code> second. The result is 836,238,800 simulations. Count exact repeats within each game before thinning, sorting stones by their full records. Use the final Black-perspective root value times Black utility below zero to count opposite signs.</p>
+<p>For each replay apply <code>dataset.kept_rows</code> with the recorded ply indices and tail keep 0.25. Count retained rows for policy and the lesser of 16 and that count per game for value. The totals are 154,225 and 59,595. These are available labels before splitting, independent of how often successive windows reused them. For each retained row sum the absolute differences between stored policy and normalized cell visits and divide by two, then average over rows.</p>
+<p>For ratings, read the concatenated arena objects in <code>anchor-18.jsonl</code>, <code>anchor-28.jsonl</code> and <code>anchor.jsonl</code>. Keep only the <code>strong-mixed-from-233/model.onnx</code> opponent and sum wins and losses for even updates in each interval. These totals exclude recent-opponent matches, including the update 30 backfill.</p>
+</details>
+<details>
+<summary>Repository references</summary>
+<ul>
+<li><code>spec/RULES.md</code>, <code>spec/OFFICIAL.md</code> and <code>spec/LEMMAS.md</code> describe the game, compatibility rules and open questions.</li>
+<li><code>docs/FINDINGS.md</code> records adoption criteria, connection results, short-term value, search scaling and closed experiments.</li>
+<li><code>crates/vgo-search/src/mcts/node.rs</code> defines the Gumbel shortlist and completed-Q policy. <code>crates/vgo-selfplay/src/generation.rs</code> defines search diagnostics, sampled plies and final labels.</li>
+<li><code>training/loop/bulk-loop.sh</code>, the mixed run's <code>launch.sh</code> and <code>training/vgo_training/{dataset,learner}.py</code> define the recipe, thinning and rating settings.</li>
+<li><code>client/README.md</code>, <code>js-app/index.html</code>, <code>scripts/play.sh</code>, <code>web-bot/src/index.js</code>, <code>crates/vgo-wasm/src/lib.rs</code> and <code>scripts/package-bot-release.py</code> describe the routes from model to player.</li>
+</ul>
+</details>
+</main>
+</div>
+</body>
+</html>

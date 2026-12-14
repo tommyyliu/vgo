@@ -440,6 +440,46 @@ impl FineGrid {
         (row, col)
     }
 
+    /// Every legal cell's placement, in row-major order: the moves the grid
+    /// policy can address.
+    #[must_use]
+    pub fn legal_placements(&self) -> Vec<Point> {
+        (0..self.width * self.height)
+            .filter(|&index| self.legal_at(index))
+            .map(|index| self.placement_at(index / self.width, index % self.width))
+            .collect()
+    }
+
+    /// The placement of every legal cell among the one holding `point` and
+    /// its eight neighbours.
+    pub(crate) fn neighbour_placements(&self, point: Point) -> impl Iterator<Item = Point> + '_ {
+        let (row, col) = self.cell_of(point);
+        let rows = row.saturating_sub(1)..=(row + 1).min(self.height - 1);
+        rows.flat_map(move |r| {
+            (col.saturating_sub(1)..=(col + 1).min(self.width - 1)).map(move |c| (r, c))
+        })
+        .filter(|&(r, c)| self.legal_at(r * self.width + c))
+        .map(|(r, c)| self.placement_at(r, c))
+    }
+
+    /// The raw logit of the cell holding `point`, legal or not, and the highest
+    /// legal logit among that cell and its eight neighbours, if any is legal.
+    pub(crate) fn vertex_logits(&self, point: Point) -> (f64, Option<f64>) {
+        let (row, col) = self.cell_of(point);
+        let own = f64::from(self.logits[row * self.width + col]);
+        let mut near: Option<f32> = None;
+        for r in row.saturating_sub(1)..=(row + 1).min(self.height - 1) {
+            for c in col.saturating_sub(1)..=(col + 1).min(self.width - 1) {
+                let index = r * self.width + c;
+                if self.legal_at(index) {
+                    let logit = self.logits[index];
+                    near = Some(near.map_or(logit, |m| m.max(logit)));
+                }
+            }
+        }
+        (own, near.map(f64::from))
+    }
+
     /// The `count` legal cells with the highest `logit + noise()`, best first,
     /// as (placement, logit, logit + noise). Ties go to the lower cell index.
     ///

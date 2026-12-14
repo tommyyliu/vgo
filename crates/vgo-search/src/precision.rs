@@ -3,7 +3,9 @@
 //! The policy selects the destination cell. All probes compete for its single
 //! slot. They never enter the prior or the tree as independent draws.
 use vgo_core::{Point, Position, nearest_legal_placement_indexed_within};
+pub mod arrangement;
 pub mod routing;
+pub mod vertices;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Refinement {
