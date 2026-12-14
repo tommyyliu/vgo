@@ -458,8 +458,17 @@ impl Node {
         // (candidate, logit + g), placements first so a tie keeps a placement.
         let mut pool = Vec::new();
         if let FineGridCache::Ready(grid) = &self.fine_grid {
-            for (point, _, score) in grid.top_cells(wanted, &mut noise) {
-                let point = if gumbel.refinement == crate::precision::Refinement::Center {
+            use crate::precision::{Refinement, routing::Routing};
+            let width = match gumbel.refinement {
+                Refinement::Routed(Routing::Gain(width)) => wanted.max(width),
+                Refinement::Routed(_) => wanted.saturating_mul(2),
+                _ => wanted,
+            };
+            for (point, _, score) in grid.top_cells(width, &mut noise) {
+                let point = if matches!(
+                    gumbel.refinement,
+                    Refinement::Routed(_) | Refinement::Center
+                ) {
                     point
                 } else {
                     crate::precision::Patch::new(&self.position, grid.dims(), point)
@@ -495,6 +504,18 @@ impl Node {
             evaluation.policy_logit(Action::Pass) + noise(),
         ));
         pool.sort_by(|left, right| right.1.total_cmp(&left.1));
+        if let crate::precision::Refinement::Routed(mode) = gumbel.refinement
+            && let FineGridCache::Ready(grid) = &self.fine_grid
+        {
+            crate::precision::routing::prune(
+                &self.position,
+                grid.dims(),
+                evaluation,
+                &mut pool,
+                wanted,
+                mode,
+            );
+        }
         let considered = pool.len().min(wanted);
         let mut scores = Vec::with_capacity(considered + 1);
         for (rank, (candidate, score)) in pool.into_iter().enumerate() {

@@ -25,6 +25,9 @@ ELO_PER_DOUBLING = 61  # Closed ideas in docs/FINDINGS.md.
 VCPU_PER_10K = 5  # "Sizing a machine" in docs/RUNNING.md.
 SHORTLIST = {"blocks8", "c_d222_short_n1", "m_d111_c22"}
 REPORTS = [
+    {"slug": "project-improvement", "kind": "Ideas", "title": "Where can Voronoi Go improve?",
+     "summary": "How to judge the game, the player and the research process, with a look at 3,899 games and experiments to try next.",
+     "date": "13 Dec 2026"},
     {"slug": "soft-resignation", "kind": "Plan", "title": "Soft resignation",
      "summary": "How to keep the compute saving while stopping the cheap tail from filling half the training window.",
      "date": "2 Nov 2026"},
