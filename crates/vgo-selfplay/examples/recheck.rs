@@ -3,6 +3,11 @@
 //! candidates in the same output record, including the explicit pass.
 #![forbid(unsafe_code)]
 
+#[path = "recheck/continuations.rs"]
+mod continuations;
+#[path = "recheck/discovery.rs"]
+mod discovery;
+
 use clap::Parser;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -31,6 +36,12 @@ struct Args {
     /// Allocate 2400 to the root and 300 to each of two competing moves.
     #[arg(long)]
     reserve: bool,
+    /// Compare new candidate sources against another search of the original set.
+    #[arg(long, conflicts_with = "reserve")]
+    discover: bool,
+    /// Play a matched trio from vertex_pairs.py to two passes or the recorded cap.
+    #[arg(long, conflicts_with_all = ["discover","reserve"])]
+    continuations: bool,
 }
 
 fn position(row: &Value) -> Position {
@@ -61,6 +72,9 @@ fn recheck(row: &Value, evaluator: &dyn Evaluator, args: &Args) -> Value {
     };
     let seed = row["seed"].as_u64().unwrap();
     let ply = row["ply"].as_u64().unwrap().try_into().unwrap();
+    if args.continuations {
+        return continuations::run(&p, row, evaluator, budget);
+    }
     let simulations = if args.reserve { 2400 } else { 3000 };
     let mut config = search_config(simulations, 16, 1.0, 30, 4, 321, 0.1, 6.0);
     config.gumbel = Some(GumbelConfig {
@@ -116,8 +130,8 @@ fn recheck(row: &Value, evaluator: &dyn Evaluator, args: &Args) -> Value {
     // A fresh PUCT tree after forcing each move. Pair seeds across alternatives,
     // keeping the root search and the two follow-up draws separate.
     let seeds = [seed ^ 0xa54ff53a5f1d36f1, seed ^ 0x510e527fade682d1];
-    let force = |i: usize, count, s| {
-        let next = children[i].action.apply(&p);
+    let force = |action: Action, count, s| {
+        let next = action.apply(&p);
         let verify = search_config(count, 16, 0.0, 0, 4, 321, 0.0, 6.0);
         sign * if next.position.phase() == Phase::Finished {
             next.analysis.outcome.black_utility()
@@ -127,19 +141,30 @@ fn recheck(row: &Value, evaluator: &dyn Evaluator, args: &Args) -> Value {
                 .root_black_value()
         }
     };
+    if args.discover {
+        let trial = discovery::Trial {
+            position: &p,
+            evaluator,
+            seed,
+            budget,
+            seeds,
+            force: &force,
+        };
+        return trial.run(row, &result, finalist);
+    }
     let mut checks = vec![None; children.len()];
     let mut decider = vec![None; children.len()];
     let mut choices = vec![finalist, outside];
     if args.reserve {
         for &i in &choices {
-            decider[i] = Some(force(i, 300, seed ^ 0x9b05688c2b3e6c1f));
+            decider[i] = Some(force(children[i].action, 300, seed ^ 0x9b05688c2b3e6c1f));
         }
     } else {
         choices.extend([played, mild, strong]);
     }
     for i in choices {
         if checks[i].is_none() {
-            checks[i] = Some(seeds.map(|s| force(i, budget, s)));
+            checks[i] = Some(seeds.map(|s| force(children[i].action, budget, s)));
         }
     }
     let grid = RasterConfig::square(128);
