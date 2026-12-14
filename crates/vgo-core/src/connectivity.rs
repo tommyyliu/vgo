@@ -102,6 +102,25 @@ pub fn link_detail(position: &Position, a: usize, b: usize) -> Option<LinkDetail
         .map(|(a, b, edge)| classify(position, position.legal_index(), a, b, edge))
 }
 
+/// A placement that cuts each cuttable link, either colour's, ordered by
+/// `(a, b)`. Tight cuts are legal-set vertices [A19].
+#[must_use]
+pub fn cut_witnesses(position: &Position) -> Vec<(Link, Point)> {
+    let index = position.legal_index();
+    shared_edges(position)
+        .into_iter()
+        .filter_map(|(a, b, edge)| {
+            let detail = classify(position, index, a, b, edge);
+            let link = Link {
+                a,
+                b,
+                kind: detail.kind,
+            };
+            detail.witness.map(|w| (link, w))
+        })
+        .collect()
+}
+
 /// The colour of a link, for a caller painting it.
 #[must_use]
 pub fn link_color(position: &Position, link: &Link) -> Color {

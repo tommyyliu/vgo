@@ -349,6 +349,13 @@ fn search_options_parse_and_reject_mistakes() {
             ..GumbelConfig::play()
         })
     );
+    let mut vertices = SearchConfig::canary(8);
+    vertices
+        .apply_options("gumbel=8,gumbel-vertices=3,gumbel-vertex-rank=own")
+        .unwrap();
+    let g = vertices.gumbel.unwrap();
+    assert_eq!(g.vertices, 3);
+    assert_eq!(g.vertex_rank, crate::precision::vertices::VertexRank::Own);
     let mut plain = SearchConfig::canary(8);
     plain.apply_options("").unwrap();
     assert_eq!(plain, SearchConfig::canary(8));
@@ -357,6 +364,10 @@ fn search_options_parse_and_reject_mistakes() {
         "gumbel-refine=zoom",
         "gumbel=8,gumbel-refine=unknown",
         "gumbel=8,gumbel-refine=gain7",
+        "gumbel=8,gumbel-vertices=9",
+        "gumbel-vertices=9,gumbel=8",
+        "gumbel=8,gumbel-vertex-rank=far",
+        "gumbel-vertices=2",
         "bogus",
         "fpu=-1",
         "fpu=x",

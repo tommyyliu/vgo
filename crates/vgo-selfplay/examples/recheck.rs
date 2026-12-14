@@ -64,7 +64,9 @@ fn recheck(row: &Value, evaluator: &dyn Evaluator, args: &Args) -> Value {
     let budget = args.budget;
     let p = position(row);
     if let Some(mode) = &args.precision_test {
-        if mode=="teacher" {return teacher::run(&p,row,evaluator,args.budget);}
+        if mode == "teacher" {
+            return teacher::run(&p, row, evaluator, args.budget);
+        }
         if mode == "cpu" {
             return precision::cpu(&p, row, evaluator);
         }

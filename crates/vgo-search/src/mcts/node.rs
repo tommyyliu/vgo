@@ -516,6 +516,21 @@ impl Node {
                 mode,
             );
         }
+        let mut vertex_logits = Vec::new();
+        if gumbel.vertices > 0
+            && let FineGridCache::Ready(grid) = &self.fine_grid
+        {
+            vertex_logits = crate::precision::vertices::insert(
+                &self.position,
+                grid,
+                &mut pool,
+                wanted,
+                gumbel.vertices,
+                gumbel.vertex_source,
+                gumbel.vertex_rank,
+                &mut noise,
+            );
+        }
         let considered = pool.len().min(wanted);
         let mut scores = Vec::with_capacity(considered + 1);
         for (rank, (candidate, score)) in pool.into_iter().enumerate() {
@@ -523,7 +538,12 @@ impl Node {
             if rank >= considered && !is_pass {
                 continue;
             }
-            let policy_logit = evaluation.policy_logit(candidate.action);
+            // A vertex's cell may be illegal, with an untrained logit, so it
+            // keeps the logit that ranked it.
+            let policy_logit = vertex_logits
+                .iter()
+                .find(|&&(q, _)| candidate.action == Action::Place(q))
+                .map_or_else(|| evaluation.policy_logit(candidate.action), |x| x.1);
             self.children.push(Child::fresh(candidate, policy_logit));
             scores.push((rank < considered).then_some(score));
             if !is_pass {

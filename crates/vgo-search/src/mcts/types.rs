@@ -120,6 +120,13 @@ pub struct GumbelConfig {
     /// the transform, as `mctx` does by default. Off maps value `v` in [-1, 1]
     /// to `(v + 1) / 2`.
     pub rescale_values: bool,
+    /// Considered slots given to exact legal vertices instead of the
+    /// lowest-ranked cells. See [`crate::precision::vertices`].
+    pub vertices: usize,
+    /// Which exact points compete for those slots.
+    pub vertex_source: crate::precision::vertices::VertexSource,
+    /// The logit that ranks a vertex and becomes its prior.
+    pub vertex_rank: crate::precision::vertices::VertexRank,
 }
 
 impl GumbelConfig {
@@ -134,6 +141,9 @@ impl GumbelConfig {
             visit_offset: 50.0,
             value_scale: 0.1,
             rescale_values: true,
+            vertices: 0,
+            vertex_source: crate::precision::vertices::VertexSource::All,
+            vertex_rank: crate::precision::vertices::VertexRank::Near,
         }
     }
 }
@@ -153,6 +163,11 @@ impl SearchConfig {
     ///   placement in selected cells. The gain, mean and upside modes also
     ///   prune a wider shortlist. Use gainN to inspect N placements.
     ///   All modes need a positive coarse pool.
+    ///
+    /// - `gumbel-vertices=K` gives K of the M considered slots to exact legal
+    ///   vertices, ranked by `gumbel-vertex-rank=near|own`, from
+    ///   `gumbel-vertex-source=all|cuts`. Needs a positive
+    ///   coarse pool and K <= M.
     ///
     /// # Errors
     /// An unknown option, a malformed or out-of-range number, or a `gumbel-`
@@ -237,6 +252,23 @@ impl SearchConfig {
                         }
                     };
                 }
+                "gumbel-vertices" => adjust(&mut gumbel, key)?.vertices = count(key, value)?,
+                "gumbel-vertex-source" => {
+                    use crate::precision::vertices::VertexSource;
+                    adjust(&mut gumbel, key)?.vertex_source = match value {
+                        Some("all") => VertexSource::All,
+                        Some("cuts") => VertexSource::Cuts,
+                        _ => return Err("gumbel-vertex-source needs all or cuts".into()),
+                    };
+                }
+                "gumbel-vertex-rank" => {
+                    use crate::precision::vertices::VertexRank;
+                    adjust(&mut gumbel, key)?.vertex_rank = match value {
+                        Some("near") => VertexRank::Near,
+                        Some("own") => VertexRank::Own,
+                        _ => return Err("gumbel-vertex-rank needs near or own".into()),
+                    };
+                }
                 "gumbel-noise" => adjust(&mut gumbel, key)?.noise_scale = number(key, value)?,
                 "gumbel-visit-offset" => {
                     adjust(&mut gumbel, key)?.visit_offset = number(key, value)?;
@@ -249,6 +281,11 @@ impl SearchConfig {
                 }
                 _ => return Err(format!("unknown search option {key}")),
             }
+        }
+        if let Some(g) = gumbel
+            && g.vertices > g.considered.max(1)
+        {
+            return Err("gumbel-vertices cannot exceed the considered moves".into());
         }
         if gumbel.is_some() {
             self.gumbel = gumbel;
