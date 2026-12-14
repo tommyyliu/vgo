@@ -166,7 +166,7 @@ impl SearchConfig {
     ///
     /// - `gumbel-vertices=K` gives K of the M considered slots to exact legal
     ///   vertices, ranked by `gumbel-vertex-rank=near|own`, from
-    ///   `gumbel-vertex-source=all|cuts`. Needs a positive
+    ///   `gumbel-vertex-source=all|cuts|sharp`. Needs a positive
     ///   coarse pool and K <= M.
     ///
     /// # Errors
@@ -258,7 +258,8 @@ impl SearchConfig {
                     adjust(&mut gumbel, key)?.vertex_source = match value {
                         Some("all") => VertexSource::All,
                         Some("cuts") => VertexSource::Cuts,
-                        _ => return Err("gumbel-vertex-source needs all or cuts".into()),
+                        Some("sharp") => VertexSource::Sharp,
+                        _ => return Err("gumbel-vertex-source needs all, cuts or sharp".into()),
                     };
                 }
                 "gumbel-vertex-rank" => {

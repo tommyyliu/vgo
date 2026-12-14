@@ -525,9 +525,7 @@ impl Node {
                 grid,
                 &mut pool,
                 wanted,
-                gumbel.vertices,
-                gumbel.vertex_source,
-                gumbel.vertex_rank,
+                &gumbel,
                 &mut noise,
             );
         }

@@ -440,6 +440,18 @@ impl FineGrid {
         (row, col)
     }
 
+    /// The placement of every legal cell among the one holding `point` and
+    /// its eight neighbours.
+    pub(crate) fn neighbour_placements(&self, point: Point) -> impl Iterator<Item = Point> + '_ {
+        let (row, col) = self.cell_of(point);
+        let rows = row.saturating_sub(1)..=(row + 1).min(self.height - 1);
+        rows.flat_map(move |r| {
+            (col.saturating_sub(1)..=(col + 1).min(self.width - 1)).map(move |c| (r, c))
+        })
+        .filter(|&(r, c)| self.legal_at(r * self.width + c))
+        .map(|(r, c)| self.placement_at(r, c))
+    }
+
     /// The raw logit of the cell holding `point`, legal or not, and the highest
     /// legal logit among that cell and its eight neighbours, if any is legal.
     pub(crate) fn vertex_logits(&self, point: Point) -> (f64, Option<f64>) {

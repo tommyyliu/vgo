@@ -67,7 +67,11 @@ fn main() -> io::Result<()> {
                 .count();
             let before = links(&p);
             let Ok(result) = place(&p, x, y) else {
-                writeln!(out, "{}", json!({"file": path, "ply": ply, "illegal": true}))?;
+                writeln!(
+                    out,
+                    "{}",
+                    json!({"file": path, "ply": ply, "illegal": true})
+                )?;
                 break;
             };
             let after = &result.position;

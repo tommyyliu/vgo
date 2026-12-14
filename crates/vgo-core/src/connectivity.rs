@@ -102,23 +102,43 @@ pub fn link_detail(position: &Position, a: usize, b: usize) -> Option<LinkDetail
         .map(|(a, b, edge)| classify(position, position.legal_index(), a, b, edge))
 }
 
-/// A placement that cuts each cuttable link, either colour's, ordered by
-/// `(a, b)`. Tight cuts are legal-set vertices [A19].
+/// Each cuttable link, either colour's, with its working, which includes a
+/// placement that cuts it. Ordered by `(a, b)`. Tight cuts are legal-set
+/// vertices [A19].
 #[must_use]
-pub fn cut_witnesses(position: &Position) -> Vec<(Link, Point)> {
+pub fn cut_witnesses(position: &Position) -> Vec<(Link, LinkDetail)> {
     let index = position.legal_index();
     shared_edges(position)
         .into_iter()
         .filter_map(|(a, b, edge)| {
             let detail = classify(position, index, a, b, edge);
-            let link = Link {
-                a,
-                b,
-                kind: detail.kind,
-            };
-            detail.witness.map(|w| (link, w))
+            detail.witness.map(|_| {
+                let link = Link {
+                    a,
+                    b,
+                    kind: detail.kind,
+                };
+                (link, detail)
+            })
         })
         .collect()
+}
+
+/// Whether placing at `p` takes the whole shared edge of the link `detail`
+/// describes, between stones `half` apart from its midpoint: `p` is strictly
+/// closer than the pair to every edge point [A18]. The difference of squared
+/// distances is linear along the edge, so its two ends decide.
+#[must_use]
+pub fn takes_edge(detail: &LinkDetail, half: f64, p: Point) -> bool {
+    let (px, py) = (p.x - detail.midpoint.x, p.y - detail.midpoint.y);
+    let offset = detail.normal.0 * px + detail.normal.1 * py;
+    let power = px * px + py * py - half * half;
+    // Up to COORDINATE_EPSILON of edge left at an end counts as taken, as it
+    // does in the classification: a witness ends exactly at an edge end.
+    let slack = 2.0 * offset.abs() * COORDINATE_EPSILON;
+    [detail.edge.0, detail.edge.1]
+        .iter()
+        .all(|s| power - 2.0 * s * offset < slack)
 }
 
 /// The colour of a link, for a caller painting it.
@@ -396,7 +416,7 @@ pub mod legacy {
 
 #[cfg(test)]
 mod tests {
-    use super::{LinkKind, link_detail, links};
+    use super::{LinkKind, cut_witnesses, link_detail, links, takes_edge};
     use crate::{Color, Position, Stone};
 
     const R: f64 = 1.0 / 38.0;
@@ -454,6 +474,8 @@ mod tests {
         assert_eq!(detail.kind, LinkKind::Cuttable);
         let witness = detail.witness.expect("a cut has a witness");
         assert!(crate::is_legal_placement(&position, witness.x, witness.y));
+        // The witness is the vertex where the edge ends, at the wall.
+        assert!(takes_edge(&detail, 1.8 * R, witness));
         let mut stones = position.stones().to_vec();
         stones.push(Stone::new(witness.x, witness.y, Color::White));
         let after = position.with_stones_public(stones);
@@ -481,5 +503,92 @@ mod tests {
                 .all(|link| link.a != 1 && link.b != 1)
         );
         assert!(link_detail(&position, 0, 1).is_none());
+    }
+
+    /// Random legal boards, built stone by stone, from a fixed seed.
+    fn random_boards(count: usize) -> Vec<Position> {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut unit = move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        (0..count)
+            .map(|_| {
+                let radius = 0.03 + 0.03 * unit();
+                let mut position = Position::new(radius, vec![], Color::Black);
+                for i in 0..40 {
+                    let (x, y) = (unit(), unit());
+                    if crate::is_legal_placement(&position, x, y) {
+                        let mut stones = position.stones().to_vec();
+                        let colour = if i % 2 == 0 {
+                            Color::Black
+                        } else {
+                            Color::White
+                        };
+                        stones.push(Stone::new(x, y, colour));
+                        position = Position::new(radius, stones, Color::Black);
+                    }
+                }
+                position
+            })
+            .collect()
+    }
+
+    #[test]
+    fn takes_edge_agrees_with_witnesses_and_with_placing_the_stone() {
+        let mut checked = (0, 0, 0);
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        for position in random_boards(60) {
+            let mover = position.to_move();
+            for (link, detail) in cut_witnesses(&position) {
+                let (a, b) = (position.stones()[link.a], position.stones()[link.b]);
+                let half = (a.x - b.x).hypot(a.y - b.y) / 2.0;
+                let w = detail.witness.unwrap();
+                assert!(takes_edge(&detail, half, w), "a witness takes its edge");
+                checked.0 += 1;
+                // Legal points near the link, some cutting it and some not.
+                for _ in 0..12 {
+                    state = state
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1);
+                    let t = (state >> 11) as f64 / (1u64 << 53) as f64;
+                    state = state
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1);
+                    let r = (state >> 11) as f64 / (1u64 << 53) as f64;
+                    let angle = std::f64::consts::TAU * t;
+                    let reach = 6.0 * position.radius() * r;
+                    let (x, y) = (w.x + reach * angle.cos(), w.y + reach * angle.sin());
+                    let Ok(result) = crate::place(&position, x, y) else {
+                        continue;
+                    };
+                    if result.captured > 0 || !result.removed.is_empty() {
+                        continue;
+                    }
+                    let after = &result.position;
+                    // Stones keep their indices: the new one is appended.
+                    let still = links(after).iter().any(|l| (l.a, l.b) == (link.a, link.b));
+                    let p = crate::Point::new(x, y);
+                    assert_eq!(
+                        takes_edge(&detail, half, p),
+                        !still,
+                        "placing {p:?} against link {link:?} of colour {:?} (mover {mover:?})",
+                        a.color
+                    );
+                    if still {
+                        checked.1 += 1;
+                    } else {
+                        checked.2 += 1;
+                    }
+                }
+            }
+        }
+        // Enough of both outcomes to mean something.
+        assert!(
+            checked.0 > 100 && checked.1 > 100 && checked.2 > 100,
+            "{checked:?}"
+        );
     }
 }

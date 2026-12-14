@@ -18,23 +18,36 @@ pub enum VertexSource {
     /// A cutting placement for each cuttable link of either colour: an attack
     /// on the opponent's links, or the point to occupy before they cut ours.
     Cuts,
+    /// The cuts the grid cannot make: no cell representative in the 3 x 3
+    /// cells around the witness takes the same edge.
+    Sharp,
 }
 
 impl VertexSource {
     #[must_use]
-    pub fn points(self, position: &Position) -> Vec<Point> {
-        match self {
-            Self::All => position.legal_index().vertices().to_vec(),
-            Self::Cuts => {
-                let mut points: Vec<Point> = Vec::new();
-                for (_, w) in vgo_core::cut_witnesses(position) {
-                    if !points.contains(&w) {
-                        points.push(w);
-                    }
-                }
-                points
-            }
+    pub fn points(self, position: &Position, grid: &FineGrid) -> Vec<Point> {
+        if self == Self::All {
+            return position.legal_index().vertices().to_vec();
         }
+        let mut points: Vec<Point> = Vec::new();
+        for (link, detail) in vgo_core::cut_witnesses(position) {
+            let w = detail.witness.expect("a cut has a witness");
+            if points.contains(&w) {
+                continue;
+            }
+            if self == Self::Sharp {
+                let (a, b) = (position.stones()[link.a], position.stones()[link.b]);
+                let half = (a.x - b.x).hypot(a.y - b.y) / 2.0;
+                if grid
+                    .neighbour_placements(w)
+                    .any(|q| vgo_core::takes_edge(&detail, half, q))
+                {
+                    continue;
+                }
+            }
+            points.push(w);
+        }
+        points
     }
 }
 
@@ -52,7 +65,8 @@ pub enum VertexRank {
 }
 
 /// Swap the lowest-ranked placements among the first `wanted` entries of a
-/// pool sorted by `logit + g` for up to `slots` exact legal vertices, best
+/// pool sorted by `logit + g` for up to `config.vertices` exact points from
+/// `config.vertex_source`, best
 /// first by their own `logit + g`. A pass keeps its place. Vertices already
 /// in the considered prefix are not added twice.
 ///
@@ -65,11 +79,10 @@ pub(crate) fn insert(
     grid: &FineGrid,
     pool: &mut Vec<(Candidate, f64)>,
     wanted: usize,
-    slots: usize,
-    source: VertexSource,
-    rank: VertexRank,
+    config: &crate::GumbelConfig,
     noise: &mut impl FnMut() -> f64,
 ) -> Vec<(Point, f64)> {
+    let (slots, source, rank) = (config.vertices, config.vertex_source, config.vertex_rank);
     let prefix = wanted.min(pool.len());
     let present: Vec<Point> = pool[..prefix]
         .iter()
@@ -79,7 +92,7 @@ pub(crate) fn insert(
         })
         .collect();
     let mut found = Vec::new();
-    for v in source.points(position) {
+    for v in source.points(position, grid) {
         if present.contains(&v) || !is_legal_placement(position, v.x, v.y) {
             continue;
         }
@@ -129,6 +142,19 @@ mod tests {
     use super::*;
     use vgo_core::{Color, Stone};
 
+    fn slots(
+        vertices: usize,
+        vertex_source: VertexSource,
+        vertex_rank: VertexRank,
+    ) -> crate::GumbelConfig {
+        crate::GumbelConfig {
+            vertices,
+            vertex_source,
+            vertex_rank,
+            ..crate::GumbelConfig::play()
+        }
+    }
+
     fn grid(p: &Position) -> FineGrid {
         // Logit rises to the right, so the rightmost cells are preferred.
         FineGrid::build(p, 32, 32, 4, |_, c| c as f32 / 8.0)
@@ -175,9 +201,7 @@ mod tests {
             &g,
             &mut pool,
             4,
-            2,
-            VertexSource::All,
-            VertexRank::Near,
+            &slots(2, VertexSource::All, VertexRank::Near),
             &mut || 0.0,
         );
         assert_eq!(added.len(), 2);
@@ -208,9 +232,7 @@ mod tests {
                 &g,
                 &mut pool,
                 2,
-                1,
-                VertexSource::All,
-                VertexRank::Near,
+                &slots(1, VertexSource::All, VertexRank::Near),
                 &mut || 0.0,
             )[0]
             .0
@@ -221,9 +243,7 @@ mod tests {
             &g,
             &mut pool,
             3,
-            1,
-            VertexSource::All,
-            VertexRank::Near,
+            &slots(1, VertexSource::All, VertexRank::Near),
             &mut || 0.0,
         );
         assert_eq!(added.len(), 1);
@@ -258,7 +278,7 @@ mod tests {
             })
             .collect();
         assert!(!expected.is_empty());
-        assert_eq!(VertexSource::Cuts.points(&p), expected);
+        assert_eq!(VertexSource::Cuts.points(&p, &grid(&p)), expected);
         let g = grid(&p);
         let mut pool = vec![pass()];
         let added = insert(
@@ -266,9 +286,7 @@ mod tests {
             &g,
             &mut pool,
             expected.len() + 1,
-            expected.len(),
-            VertexSource::Cuts,
-            VertexRank::Near,
+            &slots(expected.len(), VertexSource::Cuts, VertexRank::Near),
             &mut || 0.0,
         );
         assert_eq!(added.len(), expected.len());

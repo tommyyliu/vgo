@@ -12,7 +12,7 @@ mod voronoi;
 pub use analysis::{Analysis, Outcome, Score, Settlement};
 pub use connectivity::{
     Link, LinkDetail, LinkKind, cut_witnesses, legacy as legacy_connectivity, link_color,
-    link_detail, links,
+    link_detail, links, takes_edge,
 };
 pub use game::{GameEvent, MoveError, MoveResult, pass, place};
 pub use legal_set::{
