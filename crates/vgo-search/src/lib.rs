@@ -5,6 +5,7 @@ mod coarse_fine;
 mod evaluator;
 mod mcts;
 mod memory;
+pub mod precision;
 pub use memory::{HeapAllocation, TreeMemory};
 
 pub use candidates::{Action, Candidate, CandidateSequence, CandidateSource, generate_candidates};

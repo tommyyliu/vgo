@@ -7,6 +7,8 @@
 mod continuations;
 #[path = "recheck/discovery.rs"]
 mod discovery;
+#[path = "recheck/precision.rs"]
+mod precision;
 
 use clap::Parser;
 use serde_json::{Value, json};
@@ -42,6 +44,12 @@ struct Args {
     /// Play a matched trio from vertex_pairs.py to two passes or the recorded cap.
     #[arg(long, conflicts_with_all = ["discover","reserve"])]
     continuations: bool,
+    /// Collect conditional comparisons from the top eight destination cells.
+    #[arg(long,conflicts_with_all=["continuations","reserve","discover"])]
+    precision_labels: bool,
+    /// Compare equal-budget roots, or run one method alone for throughput.
+    #[arg(long,value_parser=["all","center","snap","ranked","zoom"], conflicts_with_all=["continuations","reserve","discover","precision_labels"])]
+    precision_test: Option<String>,
 }
 
 fn position(row: &Value) -> Position {
@@ -65,6 +73,12 @@ fn position(row: &Value) -> Position {
 fn recheck(row: &Value, evaluator: &dyn Evaluator, args: &Args) -> Value {
     let budget = args.budget;
     let p = position(row);
+    if let Some(mode) = &args.precision_test {
+        return precision::trial(&p, row, evaluator, budget, mode);
+    }
+    if args.precision_labels {
+        return precision::labels(&p, row, evaluator, args.budget);
+    }
     let sign = if p.to_move() == Color::Black {
         1.0
     } else {

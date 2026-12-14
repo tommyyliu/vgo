@@ -459,6 +459,12 @@ impl Node {
         let mut pool = Vec::new();
         if let FineGridCache::Ready(grid) = &self.fine_grid {
             for (point, _, score) in grid.top_cells(wanted, &mut noise) {
+                let point = if gumbel.refinement == crate::precision::Refinement::Center {
+                    point
+                } else {
+                    crate::precision::Patch::new(&self.position, grid.dims(), point)
+                        .choose(gumbel.refinement)
+                };
                 pool.push((
                     Candidate {
                         action: Action::Place(point),

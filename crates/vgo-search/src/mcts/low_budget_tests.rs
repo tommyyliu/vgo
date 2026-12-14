@@ -346,6 +346,7 @@ fn search_options_parse_and_reject_mistakes() {
             visit_offset: 10.0,
             value_scale: 0.3,
             rescale_values: false,
+            ..GumbelConfig::play()
         })
     );
     let mut plain = SearchConfig::canary(8);
@@ -353,6 +354,8 @@ fn search_options_parse_and_reject_mistakes() {
     assert_eq!(plain, SearchConfig::canary(8));
     for bad in [
         "gumbel-noise=1",
+        "gumbel-refine=zoom",
+        "gumbel=8,gumbel-refine=unknown",
         "bogus",
         "fpu=-1",
         "fpu=x",
@@ -394,4 +397,44 @@ fn a_gumbel_root_breaks_equal_visits_by_value() {
     let result = search_with_evaluator(&empty_board(), config, 5, &SecondColumnWins).unwrap();
     assert_eq!(result.action, Action::Place(cell_centre(0, 1)));
     assert!(result.children.iter().all(|child| child.visits <= 1));
+}
+
+#[test]
+fn refinement_preserves_ranked_cells_priors_and_pass() {
+    let p = Position::new(
+        0.1,
+        vec![
+            Stone::new(0.41, 0.44, Color::White),
+            Stone::new(0.68, 0.48, Color::Black),
+        ],
+        Color::Black,
+    );
+    let run = |options: &str| {
+        let mut config = grid_config(64);
+        config.apply_options(options).unwrap();
+        search_with_evaluator(&p, config, 73, &RankedEvaluator)
+            .unwrap()
+            .children
+    };
+    let plain = run("gumbel=32");
+    assert!(plain.iter().any(|c| c.action == Action::Pass));
+    let cell = |q: Point| ((q.x * SIDE as f64) as usize, (q.y * SIDE as f64) as usize);
+    for mode in ["snap", "ranked", "zoom"] {
+        let refined = run(&format!("gumbel=32,gumbel-refine={mode}"));
+        assert_eq!(plain.len(), refined.len());
+        let mut changed = false;
+        for (a, b) in plain.iter().zip(&refined) {
+            match (a.action, b.action) {
+                (Action::Pass, Action::Pass) => (),
+                (Action::Place(q), Action::Place(r)) => {
+                    assert_eq!(cell(q), cell(r));
+                    assert!(vgo_core::is_legal_placement(&p, r.x, r.y));
+                    changed |= q != r;
+                }
+                _ => panic!("pass moved"),
+            }
+            assert_eq!(a.prior, b.prior);
+        }
+        assert!(changed, "{mode} never changed a placement");
+    }
 }

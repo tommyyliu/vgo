@@ -127,7 +127,8 @@ struct Arguments {
     opponent_root_exploration_noise: Option<f64>,
     /// Low-budget search options, comma-separated: `fpu=R`, `top=K`,
     /// `prior-ties`, `gumbel=M` with `gumbel-noise=S`, `gumbel-visit-offset=C`,
-    /// `gumbel-value-scale=C`, `gumbel-raw-values`. See
+    /// `gumbel-value-scale=C`, `gumbel-raw-values`, and experimental
+    /// `gumbel-refine=snap|ranked|zoom` with a positive coarse pool. See
     /// `SearchConfig::apply_options`. Empty is the plain search.
     #[arg(long, default_value = "")]
     search_options: String,
@@ -373,8 +374,16 @@ fn validate_arguments(arguments: &Arguments) -> Result<(), &'static str> {
     for options in
         std::iter::once(&arguments.search_options).chain(arguments.opponent_search_options.as_ref())
     {
-        if SearchConfig::canary(1).apply_options(options).is_err() {
+        let mut config = SearchConfig::canary(1);
+        if config.apply_options(options).is_err() {
             return Err("--search-options and --opponent-search-options must parse");
+        }
+        if arguments.coarse_pool == 0
+            && config
+                .gumbel
+                .is_some_and(|g| g.refinement != vgo_search::precision::Refinement::Center)
+        {
+            return Err("gumbel-refine requires a positive --coarse-pool");
         }
     }
     let gumbel = |options: &str| {

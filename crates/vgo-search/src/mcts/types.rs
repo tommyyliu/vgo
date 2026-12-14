@@ -104,6 +104,8 @@ pub struct SearchConfig {
 /// result.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GumbelConfig {
+    /// Within-cell placement selection, only on dense roots.
+    pub refinement: crate::precision::Refinement,
     /// Moves the root samples without replacement (m). The paper's 16.
     pub considered: usize,
     /// Scale on the Gumbel noise. 1 samples, as in training; 0 is the top `m`
@@ -126,6 +128,7 @@ impl GumbelConfig {
     #[must_use]
     pub const fn play() -> Self {
         Self {
+            refinement: crate::precision::Refinement::Center,
             considered: 16,
             noise_scale: 0.0,
             visit_offset: 50.0,
@@ -145,6 +148,9 @@ impl SearchConfig {
     /// - `gumbel=M` turns on a Gumbel root over `M` moves, from
     ///   [`GumbelConfig::play`]; `gumbel-noise=S`, `gumbel-visit-offset=C`,
     ///   `gumbel-value-scale=C` and `gumbel-raw-values` adjust it
+    ///
+    /// - `gumbel-refine=snap|ranked|zoom` changes only the continuous
+    ///   placement in selected cells. Use with a positive coarse pool.
     ///
     /// # Errors
     /// An unknown option, a malformed or out-of-range number, or a `gumbel-`
@@ -202,6 +208,15 @@ impl SearchConfig {
                 "fpu" => self.first_play_reduction = Some(number(key, value)?),
                 "top" => self.root_top_candidates = count(key, value)?,
                 "prior-ties" if value.is_none() => self.prior_tie_break = true,
+                "gumbel-refine" => {
+                    use crate::precision::Refinement;
+                    adjust(&mut gumbel, key)?.refinement = match value {
+                        Some("snap") => Refinement::Snap,
+                        Some("ranked") => Refinement::Ranked,
+                        Some("zoom") => Refinement::Zoom,
+                        _ => return Err("gumbel-refine needs snap, ranked or zoom".into()),
+                    };
+                }
                 "gumbel-noise" => adjust(&mut gumbel, key)?.noise_scale = number(key, value)?,
                 "gumbel-visit-offset" => {
                     adjust(&mut gumbel, key)?.visit_offset = number(key, value)?;
