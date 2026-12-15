@@ -63,12 +63,18 @@ pub(crate) const COMPACT_SAFE_PACKED: PackedLayout = PackedLayout {
     scalar: &[4, 5, 6],
 };
 
+const COMPACT_SPLIT_PACKED: PackedLayout = PackedLayout {
+    binary: &[0, 1, 3, 7, 8, 9, 10],
+    ..COMPACT_SAFE_PACKED
+};
+
 /// The layout for a raster kind, or `None` where one is not defined.
 #[must_use]
 pub const fn packed_layout_for(kind: RasterKind) -> Option<PackedLayout> {
     match kind {
         RasterKind::CompactRadius => Some(COMPACT_RADIUS_PACKED),
         RasterKind::CompactSafe => Some(COMPACT_SAFE_PACKED),
+        RasterKind::CompactSplit => Some(COMPACT_SPLIT_PACKED),
         _ => None,
     }
 }
@@ -575,40 +581,38 @@ pub fn rasterize_packed(position: &Position, config: RasterConfig) -> PackedRast
 ///
 /// Produces exactly what `rasterize_any_into` produces for `config.kind`, then
 /// compressed -- the tests assert that against the dense writer rather than
-/// against a second implementation of the same arithmetic. `compact-safe` is
-/// the compact-radius planes, written by the same sweep, plus the two safe
-/// link planes drawn by the dense writer's own line rule.
+/// against a second implementation of the same arithmetic. The safe and split
+/// layouts append two or four binary planes using the dense writer's line rule.
 ///
 /// # Panics
 /// If `out` was not built for a config matching `config`, or `config.kind` is
-/// neither `compact-radius` nor `compact-safe`.
+/// not a supported compact layout.
 pub(crate) fn rasterize_compact_radius_packed_into(
     position: &Position,
     config: RasterConfig,
     out: &mut PackedRaster,
 ) {
     SCRATCH.with_borrow_mut(|scratch| write_packed(position, config, out, scratch));
-    if config.kind == RasterKind::CompactSafe {
+    if matches!(
+        config.kind,
+        RasterKind::CompactSafe | RasterKind::CompactSplit
+    ) {
         write_safe_links(position, config, out);
     }
 }
 
-/// Draws the safe links into binary slots 3 (the mover's) and 4 (the
-/// opponent's), which `write_packed` left cleared.
+/// Link planes follow the three binary compact-radius planes.
 fn write_safe_links(position: &Position, config: RasterConfig, out: &mut PackedRaster) {
     let stride = bit_plane_bytes(config.pixels());
-    let (mine, theirs) = out.bits[3 * stride..5 * stride].split_at_mut(stride);
+    let extra = &mut out.bits[3 * stride..];
     let stones = position.stones();
     let mover = position.to_move();
     for link in vgo_core::links(position) {
-        if link.kind == vgo_core::LinkKind::Cuttable {
+        let Some(index) = crate::link_plane(config.kind, link.kind, stones[link.a].color == mover)
+        else {
             continue;
-        }
-        let plane = if stones[link.a].color == mover {
-            &mut *mine
-        } else {
-            &mut *theirs
         };
+        let plane = &mut extra[index * stride..(index + 1) * stride];
         crate::for_each_segment_pixel(config, stones[link.a], stones[link.b], |pixel| {
             set_bit(plane, pixel, true);
         });
@@ -623,7 +627,7 @@ fn write_packed(
 ) {
     assert!(matches!(
         config.kind,
-        RasterKind::CompactRadius | RasterKind::CompactSafe
+        RasterKind::CompactRadius | RasterKind::CompactSafe | RasterKind::CompactSplit
     ));
     assert_eq!(out.config, config);
     assert!(config.width > 0 && config.height > 0);
@@ -1043,11 +1047,11 @@ mod tests {
         }
     }
 
-    /// `compact-safe` packed is the dense `compact-safe` raster compressed:
-    /// every binary plane, including both link planes, bit for bit, on random
+    /// Both packed link layouts match their dense counterparts:
+    /// every binary plane, including link planes, bit for bit, on random
     /// legal boards dense enough to hold many links of every kind.
     #[test]
-    fn packed_compact_safe_matches_the_dense_writer() {
+    fn packed_protected_links_match_the_dense_writer() {
         let mut state = 0x9e37_79b9_7f4a_7c15u64;
         let mut next = move || {
             state ^= state << 13;
@@ -1087,34 +1091,36 @@ mod tests {
                 links_seen[usize::from(link.kind == vgo_core::LinkKind::Cuttable)] += 1;
             }
             for size in [128usize, 45] {
-                let config = RasterConfig::square_of(size, RasterKind::CompactSafe);
-                let pixels = config.pixels();
-                let mut dense = vec![0.0f32; config.channels() * pixels];
-                crate::rasterize_any_into(&position, config, &mut dense);
-                let mut packed = PackedRaster::new(config);
-                rasterize_compact_radius_packed_into(&position, config, &mut packed);
-                let layout = packed.layout();
-                assert_eq!(layout.channels(), 9);
-                for (slot, &channel) in layout.binary.iter().enumerate() {
+                for kind in [RasterKind::CompactSafe, RasterKind::CompactSplit] {
+                    let config = RasterConfig::square_of(size, kind);
+                    let pixels = config.pixels();
+                    let mut dense = vec![0.0f32; config.channels() * pixels];
+                    crate::rasterize_any_into(&position, config, &mut dense);
+                    let mut packed = PackedRaster::new(config);
+                    rasterize_compact_radius_packed_into(&position, config, &mut packed);
+                    let layout = packed.layout();
+                    assert_eq!(layout.channels(), config.channels());
+                    for (slot, &channel) in layout.binary.iter().enumerate() {
+                        for pixel in 0..pixels {
+                            assert_eq!(
+                                packed.binary_pixel(slot, pixel),
+                                dense[channel * pixels + pixel] != 0.0,
+                                "{count} stones at {size}: binary channel {channel}, pixel {pixel}"
+                            );
+                        }
+                    }
                     for pixel in 0..pixels {
                         assert_eq!(
-                            packed.binary_pixel(slot, pixel),
-                            dense[channel * pixels + pixel] != 0.0,
-                            "{count} stones at {size}: binary channel {channel}, pixel {pixel}"
+                            packed.dense()[pixel],
+                            f16::from_f32(dense[2 * pixels + pixel])
                         );
                     }
-                }
-                for pixel in 0..pixels {
-                    assert_eq!(
-                        packed.dense()[pixel],
-                        f16::from_f32(dense[2 * pixels + pixel])
-                    );
-                }
-                for (slot, &channel) in layout.scalar.iter().enumerate() {
-                    assert_eq!(
-                        packed.scalars()[slot],
-                        f16::from_f32(dense[channel * pixels])
-                    );
+                    for (slot, &channel) in layout.scalar.iter().enumerate() {
+                        assert_eq!(
+                            packed.scalars()[slot],
+                            f16::from_f32(dense[channel * pixels])
+                        );
+                    }
                 }
             }
         }

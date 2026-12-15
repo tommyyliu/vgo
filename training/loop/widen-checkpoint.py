@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from vgo_training.dataset import RASTER_CHANNELS  # noqa: E402
 
 # Kinds whose first seven planes are compact-radius's, in order.
-EXTENDS_COMPACT_RADIUS = {"compact-safe", "compact-links", "compact-connected"}
+EXTENDS_COMPACT_RADIUS = {"compact-safe", "compact-links", "compact-split", "compact-connected"}
 STEM = "stem.0.weight"
 
 

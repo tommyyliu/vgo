@@ -1,6 +1,6 @@
 # Which placements should search compare?
 
-13 December 2026 · [Adaptive precision](../docs/ADAPTIVE_PRECISION.md) · [Routing study](ROUTING.md)
+13 December 2026 · [Interactive geometry guide](../dashboard/reports/geometric-suggestions.html) · [Adaptive precision](../docs/ADAPTIVE_PRECISION.md) · [Routing study](ROUTING.md)
 
 **Decision.** Teach one scorer to compare exact placements. Use the engine to find close alternatives with different consequences, including different ways to make the same cut. Keep a random comparison group. Search assigns the probabilities. There is no new reward for connections or cuts.
 

@@ -68,6 +68,7 @@ _LAYOUTS: dict[int, Layout] = {
     9: Layout(channels=9, binary=(0, 1, 3, 7, 8), scalar=(4, 5, 6), continuous=(2,)),
     # `compact-links`: compact-radius, then the mover's safe and cuttable links
     # and the opponent's safe and cuttable links, all binary.
+    # `compact-split`: permanent for each side, then secure for each side.
     11: Layout(channels=11, binary=(0, 1, 3, 7, 8, 9, 10), scalar=(4, 5, 6), continuous=(2,)),
 }
 

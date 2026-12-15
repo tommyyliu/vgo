@@ -85,10 +85,8 @@ fi
 # Read the raster shape from the model rather than hardcoding it: the server
 # validates --resolution and --policy-resolution against the exported contract.
 # The layout comes from the export manifest (MODEL.onnx.json), read the way the
-# RL loop reads it. The ONNX metadata holds only a channel count, and 9 channels
-# is either compact-safe or compact-connected, so a model without a manifest is
-# served only when its count names one layout. Both sides agree or it refuses:
-# the server checks the count alone and would rasterize the wrong 9 planes.
+# RL loop reads it. Both 9 and 11 channels have multiple layouts. Only fall
+# back to the channel count for a model with an unambiguous layout.
 read -r resolution policy_resolution raster_kind < <(
   "$root/training/.venv/bin/python3" - "$model" "$root/training/loop" <<'PY'
 import json
@@ -101,7 +99,7 @@ sys.path.insert(0, sys.argv[2])
 raster_kind_of = __import__("raster-kind-of")
 
 CHANNELS = {"compact-radius": 7, "compact-connected": 9,
-            "compact-safe": 9, "compact-links": 11}
+            "compact-safe": 9, "compact-links": 11, "compact-split": 11}
 model = Path(sys.argv[1])
 metadata = {p.key: p.value for p in onnx.load(model).metadata_props}
 channels = int(metadata["vgo.channels"])

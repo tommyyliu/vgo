@@ -178,6 +178,10 @@ pub enum RasterKind {
     /// [`CompactRadius`](Self::CompactRadius) plus only the safe link planes
     /// ([`SAFE_LINK_PLANES`]), to measure what the cuttable planes add.
     CompactSafe,
+    /// Compact-radius followed by four planes. Permanent links for the mover
+    /// and opponent, then secure (one-placement protected) links in that order.
+    /// Cuttable links are omitted, as in CompactSafe.
+    CompactSplit,
 }
 
 impl RasterKind {
@@ -188,7 +192,7 @@ impl RasterKind {
             Self::Compact => COMPACT_CHANNELS.len(),
             Self::CompactRadius => COMPACT_RADIUS_CHANNELS.len(),
             Self::CompactConnected => COMPACT_RADIUS_CHANNELS.len() + CONNECTION_PLANES,
-            Self::CompactLinks => COMPACT_RADIUS_CHANNELS.len() + LINK_PLANES,
+            Self::CompactLinks | Self::CompactSplit => COMPACT_RADIUS_CHANNELS.len() + LINK_PLANES,
             Self::CompactSafe => COMPACT_RADIUS_CHANNELS.len() + SAFE_LINK_PLANES,
         }
     }
@@ -204,6 +208,7 @@ impl RasterKind {
             Self::CompactRadius
             | Self::CompactConnected
             | Self::CompactLinks
+            | Self::CompactSplit
             | Self::CompactSafe => &COMPACT_RADIUS_CHANNELS,
         }
     }
@@ -217,6 +222,7 @@ impl RasterKind {
             Self::CompactConnected => "compact-connected",
             Self::CompactLinks => "compact-links",
             Self::CompactSafe => "compact-safe",
+            Self::CompactSplit => "compact-split",
         }
     }
 }
@@ -232,6 +238,7 @@ impl std::str::FromStr for RasterKind {
             "compact-connected" => Ok(Self::CompactConnected),
             "compact-links" => Ok(Self::CompactLinks),
             "compact-safe" => Ok(Self::CompactSafe),
+            "compact-split" => Ok(Self::CompactSplit),
             _ => Err(format!("unsupported raster kind: {value}")),
         }
     }
@@ -338,7 +345,7 @@ pub fn rasterize_any_into(position: &Position, config: RasterConfig, data: &mut 
         RasterKind::Compact => rasterize_compact_into(position, config, data),
         RasterKind::CompactRadius => rasterize_compact_radius_into(position, config, data),
         RasterKind::CompactConnected => rasterize_compact_connected_into(position, config, data),
-        RasterKind::CompactLinks | RasterKind::CompactSafe => {
+        RasterKind::CompactLinks | RasterKind::CompactSafe | RasterKind::CompactSplit => {
             rasterize_compact_links_into(position, config, data);
         }
     }
@@ -381,8 +388,21 @@ pub fn rasterize_compact_connected_into(
     connections_into(position, config, planes);
 }
 
-/// Writes [`RasterKind::CompactLinks`] or [`RasterKind::CompactSafe`]: the
-/// compact-radius planes, then the four link planes or only the two safe ones.
+/// Destination within the extra planes, in both the dense and packed writers.
+fn link_plane(layout: RasterKind, kind: vgo_core::LinkKind, ours: bool) -> Option<usize> {
+    use vgo_core::LinkKind::{Cuttable, Secure};
+    let side = usize::from(!ours);
+    match layout {
+        RasterKind::CompactLinks => Some(2 * side + usize::from(kind == Cuttable)),
+        RasterKind::CompactSafe => (kind != Cuttable).then_some(side),
+        RasterKind::CompactSplit => {
+            (kind != Cuttable).then_some(2 * usize::from(kind == Secure) + side)
+        }
+        _ => unreachable!("expected a link layout"),
+    }
+}
+
+/// Write compact-radius and the link planes for the chosen layout.
 pub fn rasterize_compact_links_into(position: &Position, config: RasterConfig, data: &mut [f32]) {
     let pixels = config.pixels();
     assert_eq!(data.len(), config.channels() * pixels);
@@ -395,18 +415,9 @@ pub fn rasterize_compact_links_into(position: &Position, config: RasterConfig, d
     planes.fill(0.0);
     let stones = position.stones();
     let mover = position.to_move();
-    let safe_only = config.kind == RasterKind::CompactSafe;
     for link in vgo_core::links(position) {
-        let cut = link.kind == vgo_core::LinkKind::Cuttable;
-        if safe_only && cut {
+        let Some(index) = link_plane(config.kind, link.kind, stones[link.a].color == mover) else {
             continue;
-        }
-        let ours = stones[link.a].color == mover;
-        let index = match (safe_only, ours) {
-            (true, true) => 0,
-            (true, false) => 1,
-            (false, true) => usize::from(cut),
-            (false, false) => 2 + usize::from(cut),
         };
         let plane = &mut planes[index * pixels..(index + 1) * pixels];
         paint_segment(plane, config, stones[link.a], stones[link.b]);
@@ -927,6 +938,55 @@ mod tests {
             }
         }
         data
+    }
+
+    #[test]
+    fn split_links_separate_permanent_and_secure_by_side() {
+        use vgo_core::LinkKind::{Permanent, Secure};
+        let r = 0.04;
+        let stones = [
+            (0.20, 2.5, Color::Black),
+            (0.40, 3.2, Color::Black),
+            (0.60, 2.5, Color::White),
+            (0.80, 3.2, Color::White),
+        ]
+        .into_iter()
+        .flat_map(|(y, span, color)| {
+            [
+                Stone::new(0.4, y, color),
+                Stone::new(0.4 + span * r, y, color),
+            ]
+        })
+        .collect::<Vec<_>>();
+        for mover in [Color::Black, Color::White] {
+            let p = Position::new(r, stones.clone(), mover);
+            let split = RasterConfig::square_of(128, "compact-split".parse().unwrap());
+            assert_eq!(split.kind.as_str(), "compact-split");
+            assert_eq!(split.channels(), 11);
+            let safe = RasterConfig::square_of(128, RasterKind::CompactSafe);
+            let n = split.pixels();
+            let mut separate = vec![0.; 11 * n];
+            let mut merged = vec![0.; 9 * n];
+            super::rasterize_any_into(&p, split, &mut separate);
+            super::rasterize_any_into(&p, safe, &mut merged);
+            assert_eq!(&merged[..7 * n], &separate[..7 * n]);
+            for (i, expected) in [Permanent, Secure, Permanent, Secure]
+                .into_iter()
+                .enumerate()
+            {
+                let (a, b) = (2 * i, 2 * i + 1);
+                assert_eq!(vgo_core::link_detail(&p, a, b).unwrap().kind, expected);
+                let x = (64. * (stones[a].x + stones[b].x)) as usize;
+                let y = (128. * stones[a].y) as usize;
+                let plane = 7 + usize::from(stones[a].color != mover) + 2 * (i % 2);
+                for c in 7..11 {
+                    assert_eq!(separate[c * n + 128 * y + x], f32::from(c == plane));
+                }
+            }
+            for i in 7 * n..9 * n {
+                assert_eq!(merged[i], separate[i].max(separate[i + 2 * n]));
+            }
+        }
     }
 
     /// compact-connected is compact-radius plus two binary connection planes,
