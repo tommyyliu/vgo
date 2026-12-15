@@ -2,7 +2,7 @@
 
 14 December 2026 · [Review 16 learning targets](../dashboard/reports/learning-targets.html) · [Overnight experiment and matches](GRAPH_PRECISION.md#overnight-results)
 
-**Keep update 36.** The biggest problem we could reproduce was how update 38 searches replies. It could choose a reasonable move on a saved board and still miss the other player's resources over a sequence. The evidence localizes the regression to the policy below the root. We have yet to identify which training change caused it.
+**Keep update 36 as the baseline.** Update 38 learned to favor cells where a small adjustment makes a cut. The ranked rematch made that adjustment only at the root. [Using ranked snapping for replies too](#ranked-snapping-below-the-root) removed the large opening deficit on fresh seeds. Full-game strength and speed remain open.
 
 ## Swap one part of search at a time
 
@@ -23,6 +23,55 @@ Against a fixed update 36, keep 38's value estimates everywhere and its policy a
 The swap of just the sampler gained +0.280 ±0.139 relative to 38. Swapping only the priors gained +0.054 ±0.174. The two roles interact, so these effects need not add up. The benefit of swapping both was +0.550, +0.466 and +0.758 on widths 18, 28 and 38.
 
 Each row used eight new seeds per width, both colors per seed, for 432 openings total. Each side used ranked Gumbel-32 with 800 simulations, coarse pool 16, widening coefficient 4, no added root noise and komi 28 / width². We stopped after 16, 32 or 64 plies respectively and scored the board from the candidate's perspective on a −1 to +1 scale. We averaged the two colors first. The ± figures are 1.96 standard errors over 24 pairs, paired by seed for differences. All configurations finished at their intended horizon. These are exploratory static estimates. The three models share training history. The probe uses leaf batches of four versus one in the arena. It measures neither wins nor time efficiency. A mixed evaluator can need two network calls per leaf.
+
+## Does a better cell need a different point?
+
+The sign of the policy comparison depends on how we place the stone. Take each model's highest-logit legal cell **before search**. Force the ordinary point or the ranked snap in that same cell. For each distinct point, average two fresh 320-simulation PUCT continuations with matched seeds from update 34. Utility is from the mover's perspective. We sampled one board per game, 256 each from earlier and precision validation. Both policies chose pass on one board, leaving 511 paired placements.
+
+| Placement | Mean advantage of 38 over 36 | Earlier | Precision |
+|---|---:|---:|---:|
+| Ordinary center or legal projection | −0.0552 ±0.0174 | −0.0562 | −0.0543 |
+| Ranked snap | +0.0245 ±0.0171 | +0.0392 | +0.0097 |
+| Paired change | +0.0797 ±0.0204 | +0.0954 | +0.0639 |
+
+Ranked snapping changed which enemy links were cut at **88 of 511** first choices from 38, compared with **6 of 511** from 36. We compared the Voronoi adjacencies of existing enemy stones before captures. On those 88 boards it improved 38's estimate by more than 0.02 in 83 cases, stayed within 0.02 in five and lost by more than 0.02 in zero. Those boards account for 97% of the total estimated gain from snapping 38's first choices. The effect is concentrated in precise cuts.
+
+We also compared the teacher's actual coordinates with the ordinary point in the same cell. For the favorite, use the highest-probability exact move inside the highest-mass cell. A pass and a cell without an ordinary representative were excluded. For the played move all 256 had a comparison. Changes count distances above 1e−12 in board coordinates. The last three columns use only changed placements and a ±0.02 band.
+
+| Precision move | Comparable | Changed | Mean gain across comparable boards | Better | Close | Worse |
+|---|---:|---:|---:|---:|---:|---:|
+| Target favorite | 254 | 175 | +0.0998 ±0.0325 | 70 | 97 | 8 |
+| Played | 256 | 111 | +0.0853 ±0.0277 | 62 | 46 | 3 |
+
+The favorite's advantage over the **ranked** point averaged just +0.0116 ±0.0086 across the same 254 boards. These are selected moves. They tell us little about the cost of exploring weak alternatives or which other cells lost a search slot. The two samples overlap. The ± figures here are 1.96 standard errors across games. All rechecks share training ancestry with the players.
+
+Local files in `artifacts/learning-targets-2026-12-14/` include `shift.py`, `shift-input.jsonl`, `shift-result.jsonl`, `shift_stats.py` and `shift_cuts.py`. The last uses the overnight `decoder` to compare cut sets.
+
+## Ranked snapping below the root
+
+We repeated the opening test with one search change. At each non-root node, after drawing a new cell and checking for duplicates, run the same ranked snap used at the root. Assert that the point stays in the sampled cell. Keep the logits, sampling rule, pass, prior calculation and simulation count fixed. The new coordinate can change everything downstream. This does not require the teacher's routing, extra cut proposals or sibling scorer.
+
+First keep the opposing player fixed at 36 with ordinary replies. Change only the candidate's tree, including its simulations of the other player's replies. Use the same 24 seed pairs as the policy swaps, for 192 openings across four conditions. Both sides always use ranked snapping at the root.
+
+| Candidate | Ordinary replies | Ranked replies | Paired change |
+|---|---:|---:|---:|
+| 36 | 0.000 | +0.194 ±0.121 | +0.194 ±0.121 |
+| 38 | −0.494 ±0.146 | +0.383 ±0.141 | +0.877 ±0.184 |
+
+The extra benefit for 38 was +0.683 ±0.176. Update 34 estimated a positive change on each width and both players' own evaluations agreed on the direction. The 36 control with ordinary replies plays identical games with seats reversed, so its paired score cancels exactly.
+
+Then give **both players the same search**. Add 1,000,000 to each seed and compare 38 directly against 36 on 24 fresh color-swapped pairs per condition, 96 openings total. Keep ranked roots, 800 simulations and the same horizons. Values are opening evaluations from 34 for update 38. The ± figures are 1.96 standard errors over pairs.
+
+| Width | Ordinary replies | Ranked replies | Paired change |
+|---|---:|---:|---:|
+| 18 | −0.488 ±0.209 | −0.107 ±0.306 | +0.381 ±0.441 |
+| 28 | −0.610 ±0.148 | +0.108 ±0.145 | +0.719 ±0.192 |
+| 38 | −0.376 ±0.268 | +0.317 ±0.231 | +0.693 ±0.273 |
+| All | −0.491 ±0.124 | +0.106 ±0.149 | +0.598 ±0.187 |
+
+The paired change was positive on 21 of 24 seeds. The estimated final gap includes zero. This supports a mismatch between the policy and how search plays replies. It leaves open whether 38 wins full games, how much the extra geometry costs and whether a different training run would learn a more robust policy.
+
+The probes ran in a scratch copy of `aff87f2`. Local `inner.py` and `head-repro.py` in `artifacts/learning-targets-2026-12-14/` each modify a clean copy for one experiment. They insert `Patch::choose(Refinement::Ranked)` in `widen_coarse_fine` when expanding a new non-root placement, enabled on candidate turns only or on both sides respectively. The `inner` and `head` JSONL inputs and results pair with `inner_stats.py` and `head_stats.py`.
 
 ## Why the training objective deserves attention
 
@@ -59,6 +108,8 @@ Sample up to five 3,000-simulation roots from ply 4 onward per eligible game usi
 
 Compare checkpoints within each set. The two cohorts have different teachers and board distributions. Cross-entropy normalizes over searched cells. Top 32 uses the full legal grid and pass. Repeating FP32 evaluation of 36 and 38 with the learner's ridge quantization changed cross-entropy by at most 0.0001 to the displayed precision. On 5,868 pre-move boards from the ranked rematch, value MSE was 0.2495 and 0.2479 respectively.
 
+The precision targets were sharper. Mean entropy was 0.379 nats versus 0.577 earlier. Subtracting target entropy from cross-entropy gives the KL divergence on the searched cells. From 36 to 38, this fell from 2.580 to 2.121 on precision boards and rose from 2.295 to 2.331 on earlier boards. Some precision labels came from 38 itself. Restricting to the **654 precision positions generated by 36**, KL still fell by 0.227 ±0.082 and top-32 recall rose from 54.6% to 60.1% (+5.5 ±3.1 percentage points, errors clustered by 131 games, local script `shift_kl.py`). The model learned the new labels. Comparing intrinsic difficulty would require the two teachers to label the same positions at matched budgets and matched student refits.
+
 A single-move test even favored 38. On 256 games from each set, one board per game, we forced the choices from fresh 400-simulation ranked searches and used the same two update-34 rechecks. Update 38 gained +0.0272 [0.0120, 0.0425] overall, +0.0542 on earlier boards and +0.0002 on precision boards. Sequences against the fixed opponent exposed the weakness that this test missed.
 
 ## Position 1 and the meaning of a safe link
@@ -81,7 +132,7 @@ All three rank D last on average. The original search actually played B. Investi
 
 ## Next decision
 
-Use the old interior policy as a diagnostic control. Collect interior boards from matched openings, force ordinary and refined moves in the same cells and measure which good replies survive the actual draw budget. Compare a small separate proposal head trained on ordinary replies with a shared policy regularized toward 36 on those boards. Independently test visit-dependent shrinkage of the completed-Q bonus. Screen on fresh openings and measure throughput before spending a full matched-compute arena. Keep the baseline and training schedule unchanged meanwhile.
+Measure the throughput cost of ranking replies. Compare ranking every distinct reply with ranking only when a child is first visited. Verify identical search decisions before relying on that optimization. Then compare the existing 36 and 38 checkpoints over full games with the same decoder and time budget. Keep training paused. Investigate early elimination independently.
 
 ## Reproducing the openings
 
