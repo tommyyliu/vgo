@@ -61,6 +61,24 @@ Compare checkpoints within each set. The two cohorts have different teachers and
 
 A single-move test even favored 38. On 256 games from each set, one board per game, we forced the choices from fresh 400-simulation ranked searches and used the same two update-34 rechecks. Update 38 gained +0.0272 [0.0120, 0.0425] overall, +0.0542 on earlier boards and +0.0002 on precision boards. Sequences against the fixed opponent exposed the weakness that this test missed.
 
+## Position 1 and the meaning of a safe link
+
+In [position 1](../dashboard/reports/learning-targets.html#1), White's three-stone cluster has **one permanent link**. The short horizontal edge has a settled stretch. The diagonal to the low stone survives any one placement but has no settled stretch. The third edge can be cut immediately. The [engine](../crates/vgo-core/src/connectivity.rs) distinguishes all three. The [packed input](../crates/vgo-raster/src/packed.rs) combines the first two in one binary plane for each player. The page originally did the same. It now distinguishes them in board view and shows the actual merged planes in input view.
+
+The page's cut SGF is a constructed line. After White B, Black at (0.378410963514252, 0.6865382682137147) takes the third edge and makes the diagonal cuttable. White I then allows Black at (0.5035338467218702, 0.6217779945257811) to separate the lower two stones from the upper pair. Both White C and White H instead prevent that second placement. Replay confirmed the split without captures and the two refused follow-ups. Playing I on the original turn is a different decision.
+
+The merged feature included 7,965 one-move links among 369,750 marked links (2.15%), with at least one on 3,317 of 5,324 boards. Their share of marked links was similar on the earlier and precision sets (2.15% and 2.17%). Reconstructing the mover plane matched it pixel for pixel in position 1. Removing only the diagonal changed 45 pixels. Update 38's top legal cell stayed G, C stayed fifth, and D's cell went from rank 23 to 24. This artificial input perturbation says little about what a model trained on separate features could learn. A useful controlled refit would preserve the existing plane and add one bit per side for permanent links, testing policy as well as value.
+
+E, B, F and G give the same immediate labeled graph with no captures. C and H both make the diagonal permanent. I adds a permanent link to the lower stone while leaving the diagonal vulnerable. We forced each exact choice and ran 16 fresh 800-simulation PUCT searches per checkpoint with matched seeds. The table gives mean White utility. These checkpoints share training history and their estimates cannot settle the correct play.
+
+| Checkpoint | A | B | C | D | E | F | G | H | I |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 34 | −0.512 | −0.139 | −0.221 | −0.549 | −0.140 | −0.156 | −0.148 | −0.269 | −0.428 |
+| 36 | −0.486 | −0.179 | −0.224 | −0.508 | −0.182 | −0.196 | −0.190 | −0.246 | −0.312 |
+| 38 | −0.643 | −0.234 | −0.307 | −0.655 | −0.211 | −0.286 | −0.262 | −0.356 | −0.424 |
+
+All three rank D last on average. The original search actually played B. Investigate early elimination in the training labels independently of the link representation. The local diagnostics are in `artifacts/learning-targets-2026-12-14/` under `check-links.rs`, `condition.py`, `nine.py` and `test-links.cjs`.
+
 ## Next decision
 
 Use the old interior policy as a diagnostic control. Collect interior boards from matched openings, force ordinary and refined moves in the same cells and measure which good replies survive the actual draw budget. Compare a small separate proposal head trained on ordinary replies with a shared policy regularized toward 36 on those boards. Independently test visit-dependent shrinkage of the completed-Q bonus. Screen on fresh openings and measure throughput before spending a full matched-compute arena. Keep the baseline and training schedule unchanged meanwhile.
