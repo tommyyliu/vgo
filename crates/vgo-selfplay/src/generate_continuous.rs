@@ -202,6 +202,9 @@ struct Config {
     /// Sample this many root moves by Gumbel-top-k and train on their completed-Q policy.
     #[arg(long)]
     gumbel_candidates: Option<NonZeroUsize>,
+    /// Rank snaps at dense Gumbel roots and below them, including fast and tail turns.
+    #[arg(long, requires = "gumbel_candidates")]
+    rank_replies: bool,
     /// Opt in to gain256, eight cut slots and exact comparisons at full roots.
     /// JSON array of 16 coefficients, initialized to zeros on first use.
     #[arg(long)]
@@ -276,6 +279,9 @@ impl Config {
     /// ignores its mix plays every game on the fallback board with nothing else
     /// looking wrong.
     fn game_settings(&self) -> Result<GameSettings, String> {
+        if self.rank_replies && self.coarse_pool == 0 {
+            return Err("--rank-replies requires a positive --coarse-pool".into());
+        }
         if self.gumbel_candidates.is_some_and(|count| {
             count.get() > self.policy_resolution.saturating_pow(2).saturating_add(1)
         }) {
@@ -284,6 +290,12 @@ impl Config {
         let mut gumbel = self.gumbel_candidates.map(|count| GumbelConfig {
             considered: count.get(),
             noise_scale: 1.0,
+            rank_replies: self.rank_replies,
+            refinement: if self.rank_replies {
+                vgo_search::precision::Refinement::Ranked
+            } else {
+                vgo_search::precision::Refinement::Center
+            },
             ..GumbelConfig::play()
         });
         if let Some(path) = &self.sibling_weights {
@@ -1300,6 +1312,25 @@ fn main() -> io::Result<()> {
 mod tests {
     use super::*;
     use vgo_selfplay::generation::generate_game;
+
+    #[test]
+    fn ranked_generation_uses_a_ranked_root_and_replies() {
+        let args = [
+            "generator",
+            "--output-root",
+            ".",
+            "--label",
+            "test",
+            "--rank-replies",
+        ];
+        assert!(Config::try_parse_from(args).is_err());
+        let mut config = Config::parse_from(args.into_iter().chain(["--gumbel-candidates", "32"]));
+        let g = config.game_settings().unwrap().gumbel.unwrap();
+        assert!(g.rank_replies);
+        assert_eq!(g.refinement, vgo_search::precision::Refinement::Ranked);
+        config.coarse_pool = 0;
+        assert!(config.game_settings().is_err());
+    }
 
     fn tiny_config(label: &str, output_root: &Path) -> Config {
         Config::parse_from([

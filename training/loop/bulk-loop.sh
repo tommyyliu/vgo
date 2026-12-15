@@ -153,6 +153,18 @@ if [ -n "$gumbel_candidates" ]; then
   gumbel_flags=(--gumbel-candidates "$gumbel_candidates")
   anchor_search_flags=(--search-options "gumbel=$gumbel_candidates")
 fi
+case "${VGO_RANK_REPLIES:-0}" in
+  0) ;;
+  1)
+    if [ -z "$gumbel_candidates" ]; then
+      echo "VGO_RANK_REPLIES requires VGO_GUMBEL_CANDIDATES" >&2
+      exit 2
+    fi
+    gumbel_flags+=(--rank-replies)
+    anchor_search_flags=(--search-options "gumbel=$gumbel_candidates,gumbel-refine=ranked,rank-replies")
+    ;;
+  *) echo "VGO_RANK_REPLIES must be 0 or 1" >&2; exit 2 ;;
+esac
 norms_per_block="${VGO_NORMS_PER_BLOCK:-1}"
 # Training only, and absent from the exported graph. Unlike the value label, it
 # varies within a game, so it can't be memorized by trajectory.

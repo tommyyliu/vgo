@@ -611,6 +611,12 @@ fn ply_search_config(
             if gumbel.siblings.is_some() {
                 *gumbel = GumbelConfig {
                     considered: gumbel.considered,
+                    rank_replies: gumbel.rank_replies,
+                    refinement: if gumbel.rank_replies {
+                        vgo_search::precision::Refinement::Ranked
+                    } else {
+                        vgo_search::precision::Refinement::Center
+                    },
                     ..GumbelConfig::play()
                 };
             }
@@ -979,6 +985,27 @@ mod tests {
         assert_eq!(tail.root_exploration_noise, 0.0);
         assert_eq!(tail.temperature, 0.0);
         assert_eq!(tail.gumbel.unwrap().noise_scale, 0.0);
+        // A full root keeps the learned alternatives. Cheaper turns still
+        // need to play the ranked point and search ranked replies.
+        let mut teacher = base;
+        let g = teacher.gumbel.as_mut().unwrap();
+        g.rank_replies = true;
+        g.siblings = Some([0.; 16]);
+        g.refinement = vgo_search::precision::Refinement::Routed(
+            vgo_search::precision::routing::Routing::Gain(256),
+        );
+        assert_eq!(
+            ply_search_config(&settings, teacher, true, false).gumbel,
+            teacher.gumbel
+        );
+        for (full, in_tail) in [(true, true), (false, true), (false, false)] {
+            let cheap = ply_search_config(&settings, teacher, full, in_tail)
+                .gumbel
+                .unwrap();
+            assert!(cheap.rank_replies);
+            assert!(cheap.siblings.is_none());
+            assert_eq!(cheap.refinement, vgo_search::precision::Refinement::Ranked);
+        }
         // The tail never raises a budget that was already cheaper.
         assert_eq!(
             ply_search_config(&settings, base, false, true).simulations,

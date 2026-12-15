@@ -68,6 +68,7 @@ fn configuration(config: &Config) -> Value {
         "widening_coefficient": config.widening_coefficient,
         "root_exploration_noise": config.root_exploration_noise,
         "gumbel_candidates": config.gumbel_candidates,
+        "rank_replies": config.rank_replies,
         "temperature": config.temperature, "temperature_plies": config.temperature_plies,
         "maximum_plies": config.maximum_plies, "radius": config.radius,
         "board_mix": config.board_mix, "komi_area_coefficient": config.komi_area_coefficient,
