@@ -362,6 +362,8 @@ fn search_options_parse_and_reject_mistakes() {
     for bad in [
         "gumbel-noise=1",
         "gumbel-refine=zoom",
+        "rank-replies",
+        "gumbel=8,rank-replies=false",
         "gumbel=8,gumbel-refine=unknown",
         "gumbel=8,gumbel-refine=gain7",
         "gumbel=8,gumbel-vertices=9",
@@ -380,6 +382,57 @@ fn search_options_parse_and_reject_mistakes() {
             "{bad} was accepted"
         );
     }
+}
+
+#[test]
+fn ranked_replies_defer_snapping_until_selection() {
+    use crate::precision::{Patch, Refinement};
+    let p = Position::new(
+        0.1,
+        vec![
+            Stone::new(0.41, 0.44, Color::White),
+            Stone::new(0.68, 0.48, Color::Black),
+        ],
+        Color::Black,
+    );
+    let mut config = grid_config(256);
+    config.apply_options("gumbel=8,rank-replies").unwrap();
+    config.initial_candidates = 96;
+    let make_node = || Node::from_evaluation(p.clone(), RankedEvaluator.evaluate(&p).unwrap(), 73);
+    let mut node = make_node();
+    node.widen(config, &mut SearchStats::default());
+    let mut ordinary = make_node();
+    ordinary.widen(
+        SearchConfig {
+            gumbel: None,
+            ..config
+        },
+        &mut SearchStats::default(),
+    );
+    let mut changed = 0;
+    for i in 0..node.children.len() {
+        let action = ordinary.children[i].candidate.action;
+        assert_eq!(node.children[i].candidate.action, action);
+        let expected = match action {
+            Action::Pass => Action::Pass,
+            Action::Place(q) => {
+                Action::Place(Patch::new(&p, (SIDE, SIDE), q).choose(Refinement::Ranked))
+            }
+        };
+        changed += usize::from(action != expected);
+        for (j, child) in node.children.iter_mut().enumerate() {
+            child.refused = i != j;
+        }
+        for pending in 0..=1 {
+            node.children[i].virtual_visits = pending;
+            let (selected, transition) = super::select_playable_child(&mut node, config).unwrap();
+            assert_eq!(selected, i);
+            assert_eq!(node.children[i].candidate.action, expected);
+            assert_eq!(transition.unwrap().position, expected.apply(&p).position);
+            assert_eq!(node.children[i].prior, ordinary.children[i].prior);
+        }
+    }
+    assert!(changed > 0);
 }
 
 /// Two moves, one visit each: the tie in visits goes to value, not to the

@@ -1000,6 +1000,27 @@ is the same by the step above. QED
 those in one list only, `Q(node) = Q(U) = Q(anchor)` for any cell clear of `F`, so a node keeps
 the root's verdict on every such cell. The anchor is keyed by its stones, grid and radius.
 
+### E19. Delaying ranked placement until the first visit
+
+*Status: Conditional on deterministic evaluation and a fixed simulation budget.*
+Used by `select_playable_child` below a Gumbel root.
+
+**Claim.** For an interior grid proposal, choosing its ranked point immediately before
+the first attempted move gives the same search as choosing it when adding the proposal.
+Both versions keep the sampled cell's logit, multiplicity and sampling probability.
+
+**Proof.** The ranked point depends only on the original point, grid dimensions and
+parent position. These stay fixed. Ranking keeps the point in its cell and uses no
+random draws. Widening identifies duplicates by cell. Before selection, PUCT reads
+priors, visits, values, refusal flags and child order. None depend on coordinates
+within a cell. Hence the same child is selected, and resolving its point just before
+the rules check gives the same refusal or transition. A refused child is skipped
+thereafter. An accepted one stores the point even while its evaluation is pending,
+so repeated descents in the batch see the same transition. Induction over selections
+and backups gives the same evaluations and statistics. Only root actions are returned,
+and the root is unchanged. This does not cover a clock that stops different searches
+after different numbers of rounds. QED
+
 ### N1. Length comparison
 
 *Status: Proved for `t < 2^511`.* Used by `length_below`. Outside that range the shortcut

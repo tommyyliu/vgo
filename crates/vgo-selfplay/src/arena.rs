@@ -128,7 +128,8 @@ struct Arguments {
     /// Low-budget search options, comma-separated: `fpu=R`, `top=K`,
     /// `prior-ties`, `gumbel=M` with `gumbel-noise=S`, `gumbel-visit-offset=C`,
     /// `gumbel-value-scale=C`, `gumbel-raw-values`, and experimental
-    /// `gumbel-refine=snap|ranked|zoom|gain|gainN|mean|upside` with a positive coarse pool. See
+    /// `gumbel-refine=snap|ranked|zoom|gain|gainN|mean|upside` and `rank-replies`
+    /// with a positive coarse pool. See
     /// `SearchConfig::apply_options`. Empty is the plain search.
     #[arg(long, default_value = "")]
     search_options: String,
@@ -379,11 +380,11 @@ fn validate_arguments(arguments: &Arguments) -> Result<(), &'static str> {
             return Err("--search-options and --opponent-search-options must parse");
         }
         if arguments.coarse_pool == 0
-            && config
-                .gumbel
-                .is_some_and(|g| g.refinement != vgo_search::precision::Refinement::Center)
+            && config.gumbel.is_some_and(|g| {
+                g.rank_replies || g.refinement != vgo_search::precision::Refinement::Center
+            })
         {
-            return Err("gumbel-refine requires a positive --coarse-pool");
+            return Err("gumbel-refine and rank-replies require a positive --coarse-pool");
         }
     }
     let gumbel = |options: &str| {

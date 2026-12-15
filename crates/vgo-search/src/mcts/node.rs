@@ -916,14 +916,24 @@ pub(super) fn select_playable_child(
         if node.children[index].node.is_some() {
             return Some((index, None));
         }
-        if let Some(transition) = node.children[index]
-            .candidate
-            .action
-            .try_apply(&node.position)
+        let child = &mut node.children[index];
+        // [E19] The sampled cell sets the prior. Only a selected reply needs
+        // a point. A second descent in this batch must reuse the first snap.
+        if !node.is_root
+            && config.gumbel.is_some_and(|g| g.rank_replies)
+            && child.started() == 0
+            && let FineGridCache::Ready(grid) = &node.fine_grid
+            && let Action::Place(original) = child.candidate.action
         {
+            let point = crate::precision::Patch::new(&node.position, grid.dims(), original)
+                .choose(crate::precision::Refinement::Ranked);
+            debug_assert_eq!(grid.cell_index(original), grid.cell_index(point));
+            child.candidate.action = Action::Place(point);
+        }
+        if let Some(transition) = child.candidate.action.try_apply(&node.position) {
             return Some((index, Some(transition)));
         }
-        node.children[index].refused = true;
+        child.refused = true;
     }
     None
 }
