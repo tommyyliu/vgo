@@ -211,6 +211,14 @@ use the same number of root candidates on both seats. Self-play uses Gumbel
 noise on full turns outside the tail. Fast and tail turns use the same root
 algorithm with noise zero.
 
+Add `VGO_RANK_REPLIES=1` to use ranked snapping throughout dense Gumbel
+search. The loop passes `--rank-replies` to the generator and
+`--search-options gumbel=32,gumbel-refine=ranked,rank-replies` to the arena
+for both seats at width 32. Use a positive coarse pool. The arena's
+`rank-replies` option affects only interior nodes. A sampled placement keeps
+its cell prior and is refined on first selection. The generator also ranks
+root placements, including fast and tail turns. The default is off.
+
 Gumbel replay stores actual root visits and a separate policy target in each
 cell. The target and loss use the conditional distribution over the root's
 returned legal moves including pass, with logits `policy_logit + sigma(completed_q)`.

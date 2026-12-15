@@ -2,7 +2,7 @@
 
 14 December 2026 · [Review 16 learning targets](../dashboard/reports/learning-targets.html) · [Overnight experiment and matches](GRAPH_PRECISION.md#overnight-results)
 
-**Keep update 36 as the baseline.** Update 38 learned to favor cells where a small adjustment makes a cut. The ranked rematch made that adjustment only at the root. [Using ranked snapping for replies too](#ranked-snapping-below-the-root) removed the large opening deficit on fresh seeds. Full-game strength and speed remain open.
+**Keep update 36 as the baseline.** Update 38 learned to favor cells where a small adjustment makes a cut. The ranked rematch made that adjustment only at the root. [Using ranked snapping for replies too](#ranked-snapping-below-the-root) removed the large opening deficit on fresh seeds. Update 38 then scored [16–20 under a shared clock](#matched-time-arena).
 
 ## Swap one part of search at a time
 
@@ -130,9 +130,43 @@ E, B, F and G give the same immediate labeled graph with no captures. C and H bo
 
 All three rank D last on average. The original search actually played B. Investigate early elimination in the training labels independently of the link representation. The local diagnostics are in `artifacts/learning-targets-2026-12-14/` under `check-links.rs`, `condition.py`, `nine.py` and `test-links.cjs`.
 
-## Next decision
+## First-visit snapping
 
-Measure the throughput cost of ranking replies. Compare ranking every distinct reply with ranking only when a child is first visited. Verify identical search decisions before relying on that optimization. Then compare the existing 36 and 38 checkpoints over full games with the same decoder and time budget. Keep training paused. Investigate early elimination independently.
+The arena now accepts `gumbel=32,gumbel-refine=ranked,rank-replies`. The [selection code](../crates/vgo-search/src/mcts/node.rs) ranks a reply just before the first rules check. It stores the resulting coordinate for repeat descents, including those in the same leaf batch. [E19](../spec/LEMMAS.md#e19-delaying-ranked-placement-until-the-first-visit) gives the conditions under which this preserves search decisions. The option defaults to off.
+
+We compared the original root-only build, a scratch build snapping each distinct interior proposal, and the first-visit build. Each ran two sets of 12 games, in forward then reverse order, with updates 38 and 36, 12 threads, TensorRT batch limit 32 and zero broker delay. The table gives simulations per wall second across both repeats.
+
+| Workload | Root only | Every proposal | First visit |
+|---|---:|---:|---:|
+| Width 38, first 16 plies, 400 simulations, leaf batch 8 | 25,430 | 25,747 | 25,506 |
+| Width 18, up to 64 plies, 160 simulations, leaf batch 4 | 13,113 | 12,781 | 12,822 |
+
+Every-proposal and first-visit SGFs matched byte for byte in both workloads. The change from root only was +0.3% and −2.2% respectively. Root-only play followed different lines and used 1,410 moves on the smaller board versus 1,360 with ranked replies. This measures total arena throughput. Neither workload establishes a speed advantage for delaying the snap. In a scratch test, replacing the stored snap by the original point made the targeted selection test fail.
+
+## Matched-time arena
+
+Repeat the overnight seeds 500038–500043 with both colors per seed and six pairs per board width. Both sides use ranked roots and replies, Gumbel-32, coarse pool 16, widening 4 and a 321-candidate ceiling. Allow 400 ms per move, up to 800 simulations. A pending batch may overrun the clock. Run 12 games concurrently, leaf batch 8, TensorRT batch limit 32, zero broker delay. The earlier [ranked rematch](GRAPH_PRECISION.md#ranked-snapping-rematch) used 800 fixed simulations, leaf batch 1 and ranked roots only. The comparison between matches confounds the decoder, batching and the simulation budget. The clock can stop sequential halving early.
+
+| Width | 38 wins–losses | Pairs swept / split / lost | Mean simulations 38 / 36 |
+|---|---:|---:|---:|
+| 18 | 4–8 | 0 / 4 / 2 | 618 / 620 |
+| 28 | 6–6 | 1 / 4 / 1 | 548 / 547 |
+| 38 | 6–6 | 2 / 2 / 2 | 487 / 487 |
+| All | 16–20 | 3 / 10 / 5 | 522 / 522 |
+
+The mean times were 403.7 and 402.9 ms per move for 38 and 36. All 36 SGFs agreed with arena results, with zero failures or truncations. Eighteen games reached the usual ply cap. Three had random stops. The score of 44.4% has a rough interval of ±15.6 percentage points using 1.96 standard errors over 18 pairs. It leaves the ordering unresolved. Retain 36 as the reference and use ranked replies for the next precision training experiment.
+
+Local runs are under `artifacts/ranked-replies-2026-12-14/`. The directory contains the baseline, eager and first-visit arena binaries, `arena.sh`, `match.sh`, model checksums, logs, JSON summaries and SGFs. Run `python3 artifacts/ranked-replies-2026-12-14/check.py` to check the three matches and summarize by pair.
+
+## RL continuation
+
+On 14 December at 23:14 Pacific we started a separate copy of the overnight run from update 39 with 422,206 retained samples. The integration branch `experiment/ranked-replies` at `3f7f34d` combines the exact teacher with `VGO_RANK_REPLIES=1`. Full non-tail roots retain routing, cut witnesses and learned within-cell comparisons. Fast and tail roots use ranked snapping. All three search ranked replies. The input layout, network, loss and 3,000 / 800 / 400 simulation budgets are unchanged.
+
+The 15-game smoke run produced 238 full targets. The learner accepted all 874 groups with alternatives, including 807 with nonuniform priors. The actual service targets updates 40–43 with one warm epoch per 50,000 new samples on a 200,000-sample window. At 43 it schedules one rating round against 36 on all three board sizes with ranked roots and replies at 800 fixed simulations. The service has a 14-hour limit.
+
+The first five completed games contained 71 full roots. All had 3,000 visits, matching destination cells, visited played actions and the expected update 39 weights. The learner accepted all 243 groups of alternatives, 227 with nonuniform priors.
+
+Run `python3 artifacts/ranked-replies-2026-12-14/status.py` for progress. The directory also holds `launch.sh`, `validate.py`, `run/run.log`, `run/events.jsonl` and `run/generate.log`. The systemd user unit is `vgo-ranked-replies.service`.
 
 ## Reproducing the openings
 
