@@ -106,6 +106,8 @@ pub struct SearchConfig {
 pub struct GumbelConfig {
     /// Within-cell placement selection, only on dense roots.
     pub refinement: crate::precision::Refinement,
+    /// Rank snaps within sampled cells below the root on first selection.
+    pub rank_replies: bool,
     /// Moves the root samples without replacement (m). The paper's 16.
     pub considered: usize,
     /// Scale on the Gumbel noise. 1 samples, as in training; 0 is the top `m`
@@ -129,6 +131,7 @@ impl GumbelConfig {
     pub const fn play() -> Self {
         Self {
             refinement: crate::precision::Refinement::Center,
+            rank_replies: false,
             considered: 16,
             noise_scale: 0.0,
             visit_offset: 50.0,
@@ -153,6 +156,8 @@ impl SearchConfig {
     ///   placement in selected cells. The gain, mean and upside modes also
     ///   prune a wider shortlist. Use gainN to inspect N placements.
     ///   All modes need a positive coarse pool.
+    /// - `rank-replies` uses ranked snapping for dense interior moves.
+    ///   Independent of the root refinement, requires a Gumbel root.
     ///
     /// # Errors
     /// An unknown option, a malformed or out-of-range number, or a `gumbel-`
@@ -210,6 +215,7 @@ impl SearchConfig {
                 "fpu" => self.first_play_reduction = Some(number(key, value)?),
                 "top" => self.root_top_candidates = count(key, value)?,
                 "prior-ties" if value.is_none() => self.prior_tie_break = true,
+                "rank-replies" if value.is_none() => adjust(&mut gumbel, key)?.rank_replies = true,
                 "gumbel-refine" => {
                     use crate::precision::{Refinement, routing::Routing};
                     let root = adjust(&mut gumbel, key)?;
