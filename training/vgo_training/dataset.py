@@ -70,6 +70,7 @@ RASTER_CHANNELS = {
     "compact-links": 11,
     "compact-split": 11,
     "compact-safe": 9,
+    "compact-permanent": 9,
 }
 
 # The reverse, for shards loaded without a configured kind.

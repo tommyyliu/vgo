@@ -55,8 +55,7 @@ pub(crate) const COMPACT_RADIUS_PACKED: PackedLayout = PackedLayout {
     scalar: &[4, 5, 6],
 };
 
-/// `compact-safe`: the compact-radius planes, then the mover's and the
-/// opponent's safe links, both binary.
+/// `compact-safe` and `compact-permanent` append two binary link planes.
 pub(crate) const COMPACT_SAFE_PACKED: PackedLayout = PackedLayout {
     binary: &[0, 1, 3, 7, 8],
     continuous: &[2],
@@ -73,7 +72,7 @@ const COMPACT_SPLIT_PACKED: PackedLayout = PackedLayout {
 pub const fn packed_layout_for(kind: RasterKind) -> Option<PackedLayout> {
     match kind {
         RasterKind::CompactRadius => Some(COMPACT_RADIUS_PACKED),
-        RasterKind::CompactSafe => Some(COMPACT_SAFE_PACKED),
+        RasterKind::CompactSafe | RasterKind::CompactPermanent => Some(COMPACT_SAFE_PACKED),
         RasterKind::CompactSplit => Some(COMPACT_SPLIT_PACKED),
         _ => None,
     }
@@ -581,7 +580,7 @@ pub fn rasterize_packed(position: &Position, config: RasterConfig) -> PackedRast
 ///
 /// Produces exactly what `rasterize_any_into` produces for `config.kind`, then
 /// compressed -- the tests assert that against the dense writer rather than
-/// against a second implementation of the same arithmetic. The safe and split
+/// against a second implementation of the same arithmetic. The link
 /// layouts append two or four binary planes using the dense writer's line rule.
 ///
 /// # Panics
@@ -595,7 +594,7 @@ pub(crate) fn rasterize_compact_radius_packed_into(
     SCRATCH.with_borrow_mut(|scratch| write_packed(position, config, out, scratch));
     if matches!(
         config.kind,
-        RasterKind::CompactSafe | RasterKind::CompactSplit
+        RasterKind::CompactSafe | RasterKind::CompactPermanent | RasterKind::CompactSplit
     ) {
         write_safe_links(position, config, out);
     }
@@ -627,7 +626,10 @@ fn write_packed(
 ) {
     assert!(matches!(
         config.kind,
-        RasterKind::CompactRadius | RasterKind::CompactSafe | RasterKind::CompactSplit
+        RasterKind::CompactRadius
+            | RasterKind::CompactSafe
+            | RasterKind::CompactPermanent
+            | RasterKind::CompactSplit
     ));
     assert_eq!(out.config, config);
     assert!(config.width > 0 && config.height > 0);
@@ -1047,7 +1049,7 @@ mod tests {
         }
     }
 
-    /// Both packed link layouts match their dense counterparts:
+    /// The packed link layouts match their dense counterparts:
     /// every binary plane, including link planes, bit for bit, on random
     /// legal boards dense enough to hold many links of every kind.
     #[test]
@@ -1091,7 +1093,11 @@ mod tests {
                 links_seen[usize::from(link.kind == vgo_core::LinkKind::Cuttable)] += 1;
             }
             for size in [128usize, 45] {
-                for kind in [RasterKind::CompactSafe, RasterKind::CompactSplit] {
+                for kind in [
+                    RasterKind::CompactSafe,
+                    RasterKind::CompactPermanent,
+                    RasterKind::CompactSplit,
+                ] {
                     let config = RasterConfig::square_of(size, kind);
                     let pixels = config.pixels();
                     let mut dense = vec![0.0f32; config.channels() * pixels];

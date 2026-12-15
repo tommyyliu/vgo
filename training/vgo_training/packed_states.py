@@ -63,7 +63,7 @@ _LAYOUTS: dict[int, Layout] = {
     # the multi-radius run's only structural addition, so a run that trains on
     # mixed board sizes packs exactly as tightly as one that does not.
     7: Layout(channels=7, binary=(0, 1, 3), scalar=(4, 5, 6), continuous=(2,)),
-    # `compact-connected` and `compact-safe`: compact-radius, then two binary
+    # `compact-connected`, `compact-safe` and `compact-permanent` append two binary
     # line planes, the mover's and the opponent's.
     9: Layout(channels=9, binary=(0, 1, 3, 7, 8), scalar=(4, 5, 6), continuous=(2,)),
     # `compact-links`: compact-radius, then the mover's safe and cuttable links

@@ -29,7 +29,7 @@
 <div class="board"><canvas id="board" width="1380" height="1380" aria-label="Vo position, draggable and zoomable"></canvas></div>
 <div class="legend" id="legend"></div>
 <div id="inputInfo"></div>
-<div class="row controls" style="margin-top:10px"><label><input type="checkbox" id="dots" checked> Alternatives</label><label><input type="checkbox" id="links" checked> Links</label><label><input type="checkbox" id="cells"> 128 grid</label><div class="sp"></div><span id="zoom"></span></div>
+<div class="row controls" style="margin-top:10px"><label><input type="checkbox" id="dots" checked> Alternatives</label><label><input type="checkbox" id="links" checked> Links</label><label><input type="checkbox" id="permanent"> Permanent only</label><label><input type="checkbox" id="cells"> 128 grid</label><div class="sp"></div><span id="zoom"></span></div>
 <p class="hint">Drag to pan. Scroll to zoom. Click a marker or choose its row. Focus centers on the selected placement. Arrow keys change positions.</p>
 </div>
 <div class="pane">
@@ -41,7 +41,7 @@
 <div id="answers"><div id="readout"></div>
 <div id="cutExample" hidden>
 <b>Why the lower White stone can be cut off</b>
-<p>The short horizontal link is permanent. The purple diagonal survives one Black move. After White B, Black can threaten the diagonal. If White then plays I, Black can separate the two lower stones from the pair. In the other branches White C or H blocks the second cut.</p>
+<p>The short horizontal link is permanent. The diagonal to the lower White stone survives one Black move. Uncheck <b>Permanent only</b> to see it in purple. After White B, Black can threaten the diagonal. If White then plays I, Black can separate the two lower stones from the pair. In the other branches White C or H blocks the second cut.</p>
 <button id="cutSgf">Download cut example SGF</button>
 </div>
 <h3>How the networks see this cell</h3>
@@ -55,7 +55,7 @@
 </div></section>
 <footer><details open><summary>How to read this page</summary>
 <p><a href="geometric-suggestions.html" style="color:var(--teal)">How Vo finds moves inside a cell</a> explains the geometric suggestions with two interactive examples and downloadable SGFs.</p>
-<p><b>Links</b> show shared Voronoi edges. Green means a stretch is settled and the edge holds while both stones remain. Purple means one placement cannot erase the whole edge, but no stretch is settled. Orange means one legal placement can erase it. These are geometric tests before captures. Another connection through the group may still hold. The network receives green and purple together in one binary plane per side.</p>
+<p><b>Links</b> show shared Voronoi edges. Green means a stretch is settled and the edge holds while both stones remain. Purple means one placement cannot erase the whole edge, but no stretch is settled. Orange means one legal placement can erase it. These are geometric tests before captures. Another connection through the group may still hold. The original network receives green and purple together in one binary plane per side. Check <b>Permanent only</b> to show just green links on the board and preview the experimental input in the combined and link layers. The search results and checkpoint scores always refer to the original experiment.</p>
 <p><b>Download SGF</b> opens the position before the move in a Vo reader. <b>With variations</b> adds one branch per letter, with your selected placement first. If Ordinary or Ranked changes that point, its exact alternative is included too. <b>Move history</b> starts from the empty board and ends just before the decision. The ZIP contains all three versions of every position, with exact variations in letter order. Files preserve full coordinate precision and omit answers.</p>
 <p>These 16 positions were selected for disagreement and fine placement differences from games held out by the global learner. They are diagnostic examples. Their frequencies do not estimate how often an issue occurs. Each example comes from a full, non-tail search with 3,000 simulations. The move number includes the pending move. Coordinates start at the top left. The width is the reciprocal of the stone radius.</p>
 <p><b>Target</b> marks the most likely exact move within the cell that receives the most probability. <b>Played</b> marks the action actually taken. The global policy learns the summed completed-Q mass of all searched points in each cell. Its loss compares only searched cells. The separate placement scorer learns ratios inside shared cells. <b>Prior</b> is the starting share among search children. <b>Q</b> is the original search estimate from the mover’s perspective. Training weights depend on these values and priors, so visits and target percentages can differ sharply.</p>
@@ -187,10 +187,14 @@ function regions(stones){
   ctx.strokeStyle='#887c663d';ctx.lineWidth=1.3/(N*scale);ctx.stroke()
  }
 }
+// Byte replacements from the compact-permanent packer for the two link masks.
+// Removing a whole secure segment by drawing over it would also erase shared pixels.
+const permanentBytes = {"3370":[[1206,0],[1222,0],[1238,0],[1254,0],[1270,0],[1286,0],[1302,0],[1318,0],[1319,0],[1334,0],[1335,0],[1351,0],[1367,0],[1383,0],[1399,0],[1415,0],[1431,0],[1447,0],[1463,0],[1479,0],[1495,0],[1511,0],[2811,16],[2827,0],[2843,0],[2859,0],[2875,0],[2891,0],[2906,0],[2907,0],[2922,0],[2923,0],[2938,0],[2939,0],[2954,0],[2970,0],[2986,0],[3002,0],[3018,0],[3034,0],[3050,0],[3066,4]],"893":[[489,3],[490,0],[491,224],[505,1],[506,0],[507,112]],"3464":[[1826,0],[1842,0],[1858,0],[1874,0],[1890,0],[1906,0],[1922,0],[1938,0],[1954,0],[2772,0],[2787,0],[2788,0],[2803,0],[2804,0],[2819,0],[2835,0],[2851,0],[2867,0],[2883,0],[2899,0],[2915,0],[2931,0],[3138,0],[3139,0],[3154,0],[3155,0],[3156,0],[3170,0],[3171,0]],"2029":[],"1942":[[695,0],[711,0],[727,0],[743,0],[759,0],[775,0],[791,0],[807,0],[823,0],[839,0],[855,0],[856,0],[871,0],[872,0],[995,192],[1011,192],[1027,0],[1043,0],[1059,0],[1074,0],[1075,0],[1090,0],[1091,0],[1106,0],[1122,0]],"3705":[],"945":[],"2274":[],"3770":[[1650,64],[1666,0],[1682,0],[1698,0],[1714,0],[1730,0],[1746,0],[1762,0],[1778,0],[1794,0],[1810,0],[3645,0],[3661,0],[3677,0],[3678,0],[3693,0],[3694,0],[3710,0],[3726,0],[3742,0],[3758,16],[3764,0],[3765,2],[3780,0],[3781,0],[3796,0],[3812,0],[3828,0],[3844,0],[3860,0],[3876,0]],"2360":[],"3665":[],"2425":[[1150,0],[1166,0],[1182,0],[1198,0],[1214,0],[1230,0],[1246,0],[1262,0],[1278,0],[1294,0],[1310,0],[1326,0],[1342,0],[1358,0],[1374,0],[1390,0],[1406,0],[1422,0],[1438,0],[1454,0],[1470,0],[1486,0],[1502,0],[1518,2],[2609,32],[2625,0],[2641,0],[2657,0],[2673,0],[2689,0],[2690,0],[2705,0],[2706,0],[2721,0],[2722,0],[2738,0],[2754,0],[2770,0],[2786,0],[2802,0],[2818,0],[2834,0],[2850,0],[2866,0],[2882,0],[2898,16]],"1162":[],"3172":[],"2262":[],"1045":[[2360,15],[2376,4],[2377,48],[2392,0],[2393,248]]};
 function layerImage(k){
  const ca=document.createElement('canvas');ca.width=ca.height=128;
- const kx=ca.getContext('2d'),d=kx.createImageData(128,128),bits=atob(r.bits),ridge=atob(r.ridge);
- const bit=(s,i)=>(bits.charCodeAt(2048*s+(i>>3))>>(i&7))&1,slot=[0,1,-1,2,-1,-1,-1,3,4][+k];
+ const kx=ca.getContext('2d'),d=kx.createImageData(128,128),bits=Uint8Array.from(atob(r.bits),c=>c.charCodeAt(0)),ridge=atob(r.ridge);
+ if($('permanent').checked)for(const [i,value] of permanentBytes[r.index])bits[3*2048+i]=value;
+ const bit=(s,i)=>(bits[2048*s+(i>>3)]>>(i&7))&1,slot=[0,1,-1,2,-1,-1,-1,3,4][+k];
  for(let i=0;i<16384;i++){
   let v=ridge.charCodeAt(i),base=bit(2,i)?36:18,c=[base+v*.20,base+9+v*.22,base+11+v*.22];
   if(k=='input'){
@@ -212,10 +216,14 @@ function draw(){
  cx=Math.max(.5/scale,Math.min(1-.5/scale,cx));cy=Math.max(.5/scale,Math.min(1-.5/scale,cy));
  let x0=cx-.5/scale,y0=cy-.5/scale;
  ctx.setTransform(factor,0,0,factor,-x0*factor,-y0*factor);ctx.fillStyle='#eadac0';ctx.fillRect(0,0,1,1);
+ const permanent=$('permanent').checked;
+ $('links').disabled=!isBoard;
+ $('permanent').disabled=isBoard?!$('links').checked:!['input','7','8'].includes(level);
  let state=after?variant():r,sz=r.radius;
  if(isBoard){
   regions(state.stones);
   if($('links').checked)for(let [i,j,k] of state.edges){
+    if(permanent&&k!==2)continue;
     const [x,y]=state.stones[i],[u,v]=state.stones[j],cut=k===0;
     if(k===1)ctx.setLineDash([stroke*10,stroke*2.5]);
     if(cut)ctx.setLineDash([stroke*5,stroke*3]);
@@ -257,8 +265,8 @@ function draw(){
  if($('dots').checked&&!after)for(let j of order)if(j!==pick)tag(r.moves[j].point,j,false);
  for(const paint of labels.reverse())paint();
  $('zoom').textContent=scale.toFixed(1)+'×';
- $('legend').innerHTML=isBoard?'<span><b></b>Permanent</span><span><b class="one"></b>Holds for one move</span><span><b class="cut"></b>Cuttable now</span><span><b class="spot"></b>Selected</span>':level==='input'?'Aqua · mover &nbsp; Amber · opponent &nbsp; Gray · ridge and settled':'128 × 128 · '+$('layer').selectedOptions[0].text;
- $('inputInfo').textContent=isBoard?(after?'Position after placement and captures':'Shading shows nearest stones. It does not determine final score.'):(level==='7'||level==='8'||level==='input'?'The input combines green and purple links. ':'')+'Input constants  ·  signed komi '+fmt(r.scalars[0])+'   ·   previous pass '+r.scalars[1]+'   ·   diameter '+r.scalars[2].toFixed(5)
+ $('legend').innerHTML=isBoard?($('links').checked?'<span><b></b>Permanent</span>'+(permanent?'':'<span><b class="one"></b>Holds for one move</span><span><b class="cut"></b>Cuttable now</span>'):'')+'<span><b class="spot"></b>Selected</span>':level==='input'?'Aqua · mover &nbsp; Amber · opponent &nbsp; Gray · ridge and settled':'128 × 128 · '+$('layer').selectedOptions[0].text;
+ $('inputInfo').textContent=isBoard?(after?'Position after placement and captures':'Shading shows nearest stones. It does not determine final score.'):(level==='7'||level==='8'||level==='input'?(permanent?'Experimental input shows only permanent links. ':'The input combines green and purple links. '):'')+'Input constants  ·  signed komi '+fmt(r.scalars[0])+'   ·   previous pass '+r.scalars[1]+'   ·   diameter '+r.scalars[2].toFixed(5)
 }
 function zoomAt(s,x=.5,y=.5){
  s=Math.max(1,Math.min(64,s));cx+=(x-.5)*(1/scale-1/s);cy+=(y-.5)*(1/scale-1/s);scale=s;draw()
@@ -266,7 +274,7 @@ function zoomAt(s,x=.5,y=.5){
 $('layer').onchange=()=>{after=false;update()};
 $('after').onclick=()=>{after=true;$('layer').value='board';update()};
 $('before').onclick=()=>{after=false;update()};
-for(let k of ['dots','links','cells'])$(k).onchange=draw;
+for(let k of ['dots','links','permanent','cells'])$(k).onchange=draw;
 for(let k of ['exact','ranked','ordinary'])$(k).onclick=()=>{mode=k;if(scale>1.1)[cx,cy]=variant().point;update()};
 $('fit').onclick=()=>zoomAt(1);
 $('focus').onclick=()=>{[cx,cy]=variant().point;scale=Math.max(3,.22/r.radius);draw()};

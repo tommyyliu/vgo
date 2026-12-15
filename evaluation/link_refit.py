@@ -15,15 +15,12 @@ import torch
 from vgo_training.learner import LearnerConfig, LearnerUpdate, PersistentLearner, ReplayCache
 
 
-def split_parent(parent: Path, output: Path) -> None:
+def split_stem(ckpt: dict) -> None:
     """Initialize both kinds of line from the merged filter, including Adam state.
 
     This is approximate at pixels where the two line types overlap. The new
     layout sets two bits there, while the merged input sets only one.
     """
-    ckpt = torch.load(parent, map_location="cpu", weights_only=False)
-    if (ckpt["raster_kind"], ckpt["channels"]) != ("compact-safe", 9):
-        raise ValueError("expected a compact-safe checkpoint")
     stem = "stem.0.weight"
     weight = ckpt["state_dict"][stem]
 
@@ -40,7 +37,21 @@ def split_parent(parent: Path, output: Path) -> None:
                 state[key] = fork(state[key])
     if entries != 1:
         raise ValueError("cannot uniquely locate the stem in Adam state")
-    ckpt.update(channels=11, raster_kind="compact-split", parent_checkpoint=str(parent),
+    ckpt["channels"] = 11
+
+
+def adapt_parent(parent: Path, output: Path, arm: str) -> None:
+    """Explicitly transfer the merged weights to a new layout for this experiment."""
+    ckpt = torch.load(parent, map_location="cpu", weights_only=False)
+    if (ckpt["raster_kind"], ckpt["channels"]) != ("compact-safe", 9):
+        raise ValueError("expected a compact-safe checkpoint")
+    if arm == "split":
+        split_stem(ckpt)
+    elif arm != "permanent":
+        raise ValueError(f"unknown adaptation {arm}")
+    # Permanent-only changes which lines are drawn. The stem and Adam state
+    # already have the correct shape and the same ordering by side.
+    ckpt.update(raster_kind="compact-" + arm, parent_checkpoint=str(parent),
                 parent_checkpoint_sha256=hashlib.sha256(parent.read_bytes()).hexdigest())
     torch.save(ckpt, output)
 
@@ -50,7 +61,7 @@ def main():
     parser.add_argument("parent", type=Path)
     parser.add_argument("window", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--arm", choices=("safe", "split"), required=True)
+    parser.add_argument("--arm", choices=("safe", "split", "permanent"), required=True)
     parser.add_argument("--seeds", type=int, nargs="+", default=[941, 942])
     parser.add_argument("--games", type=int, default=1700)
     args = parser.parse_args()
@@ -60,9 +71,9 @@ def main():
     datasets = tuple(Path(pool[i]) for i in indices)
     args.out.mkdir(parents=True, exist_ok=True)
     initial = args.parent.resolve()
-    if args.arm == "split":
-        initial = args.out / "split-parent.pt"
-        split_parent(args.parent.resolve(), initial)
+    if args.arm != "safe":
+        initial = args.out / f"{args.arm}-parent.pt"
+        adapt_parent(args.parent.resolve(), initial, args.arm)
     cache = ReplayCache(spill_directory=args.out / ("cache-" + args.arm))
     for seed in args.seeds:
         cfg = LearnerConfig(**dict(recipe["training_config"], epochs=1, seed=seed,

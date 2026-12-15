@@ -128,6 +128,7 @@ fn main() {
         for kind in [
             RasterKind::CompactRadius,
             RasterKind::CompactSafe,
+            RasterKind::CompactPermanent,
             RasterKind::CompactSplit,
             RasterKind::CompactLinks,
             RasterKind::CompactConnected,

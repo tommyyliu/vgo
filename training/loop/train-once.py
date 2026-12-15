@@ -69,7 +69,7 @@ def main() -> None:
     parser.add_argument(
         "--raster-kind",
         default="compact-radius",
-        choices=("semantic", "compact", "compact-radius", "compact-connected", "compact-links", "compact-safe", "compact-split"),
+        choices=("semantic", "compact", "compact-radius", "compact-connected", "compact-links", "compact-safe", "compact-split", "compact-permanent"),
         help="which planes to render from each game; the loop uses compact-radius",
     )
     parser.add_argument(

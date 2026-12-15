@@ -178,6 +178,9 @@ pub enum RasterKind {
     /// [`CompactRadius`](Self::CompactRadius) plus only the safe link planes
     /// ([`SAFE_LINK_PLANES`]), to measure what the cuttable planes add.
     CompactSafe,
+    /// Compact-radius plus permanent links only, mover first. A settled
+    /// stretch keeps the shared edge intact while both stones remain.
+    CompactPermanent,
     /// Compact-radius followed by four planes. Permanent links for the mover
     /// and opponent, then secure (one-placement protected) links in that order.
     /// Cuttable links are omitted, as in CompactSafe.
@@ -193,7 +196,9 @@ impl RasterKind {
             Self::CompactRadius => COMPACT_RADIUS_CHANNELS.len(),
             Self::CompactConnected => COMPACT_RADIUS_CHANNELS.len() + CONNECTION_PLANES,
             Self::CompactLinks | Self::CompactSplit => COMPACT_RADIUS_CHANNELS.len() + LINK_PLANES,
-            Self::CompactSafe => COMPACT_RADIUS_CHANNELS.len() + SAFE_LINK_PLANES,
+            Self::CompactSafe | Self::CompactPermanent => {
+                COMPACT_RADIUS_CHANNELS.len() + SAFE_LINK_PLANES
+            }
         }
     }
 
@@ -209,6 +214,7 @@ impl RasterKind {
             | Self::CompactConnected
             | Self::CompactLinks
             | Self::CompactSplit
+            | Self::CompactPermanent
             | Self::CompactSafe => &COMPACT_RADIUS_CHANNELS,
         }
     }
@@ -222,6 +228,7 @@ impl RasterKind {
             Self::CompactConnected => "compact-connected",
             Self::CompactLinks => "compact-links",
             Self::CompactSafe => "compact-safe",
+            Self::CompactPermanent => "compact-permanent",
             Self::CompactSplit => "compact-split",
         }
     }
@@ -238,6 +245,7 @@ impl std::str::FromStr for RasterKind {
             "compact-connected" => Ok(Self::CompactConnected),
             "compact-links" => Ok(Self::CompactLinks),
             "compact-safe" => Ok(Self::CompactSafe),
+            "compact-permanent" => Ok(Self::CompactPermanent),
             "compact-split" => Ok(Self::CompactSplit),
             _ => Err(format!("unsupported raster kind: {value}")),
         }
@@ -345,7 +353,10 @@ pub fn rasterize_any_into(position: &Position, config: RasterConfig, data: &mut 
         RasterKind::Compact => rasterize_compact_into(position, config, data),
         RasterKind::CompactRadius => rasterize_compact_radius_into(position, config, data),
         RasterKind::CompactConnected => rasterize_compact_connected_into(position, config, data),
-        RasterKind::CompactLinks | RasterKind::CompactSafe | RasterKind::CompactSplit => {
+        RasterKind::CompactLinks
+        | RasterKind::CompactSafe
+        | RasterKind::CompactPermanent
+        | RasterKind::CompactSplit => {
             rasterize_compact_links_into(position, config, data);
         }
     }
@@ -390,11 +401,12 @@ pub fn rasterize_compact_connected_into(
 
 /// Destination within the extra planes, in both the dense and packed writers.
 fn link_plane(layout: RasterKind, kind: vgo_core::LinkKind, ours: bool) -> Option<usize> {
-    use vgo_core::LinkKind::{Cuttable, Secure};
+    use vgo_core::LinkKind::{Cuttable, Permanent, Secure};
     let side = usize::from(!ours);
     match layout {
         RasterKind::CompactLinks => Some(2 * side + usize::from(kind == Cuttable)),
         RasterKind::CompactSafe => (kind != Cuttable).then_some(side),
+        RasterKind::CompactPermanent => (kind == Permanent).then_some(side),
         RasterKind::CompactSplit => {
             (kind != Cuttable).then_some(2 * usize::from(kind == Secure) + side)
         }
@@ -964,11 +976,17 @@ mod tests {
             assert_eq!(split.kind.as_str(), "compact-split");
             assert_eq!(split.channels(), 11);
             let safe = RasterConfig::square_of(128, RasterKind::CompactSafe);
+            let permanent = RasterConfig::square_of(128, "compact-permanent".parse().unwrap());
+            assert_eq!(permanent.kind.as_str(), "compact-permanent");
+            assert_eq!(permanent.channels(), 9);
             let n = split.pixels();
             let mut separate = vec![0.; 11 * n];
             let mut merged = vec![0.; 9 * n];
             super::rasterize_any_into(&p, split, &mut separate);
             super::rasterize_any_into(&p, safe, &mut merged);
+            let mut settled_links = vec![0.; 9 * n];
+            super::rasterize_any_into(&p, permanent, &mut settled_links);
+            assert_eq!(&settled_links, &separate[..9 * n]);
             assert_eq!(&merged[..7 * n], &separate[..7 * n]);
             for (i, expected) in [Permanent, Secure, Permanent, Secure]
                 .into_iter()

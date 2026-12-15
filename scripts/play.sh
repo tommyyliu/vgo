@@ -99,7 +99,7 @@ sys.path.insert(0, sys.argv[2])
 raster_kind_of = __import__("raster-kind-of")
 
 CHANNELS = {"compact-radius": 7, "compact-connected": 9,
-            "compact-safe": 9, "compact-links": 11, "compact-split": 11}
+            "compact-safe": 9, "compact-permanent": 9, "compact-links": 11, "compact-split": 11}
 model = Path(sys.argv[1])
 metadata = {p.key: p.value for p in onnx.load(model).metadata_props}
 channels = int(metadata["vgo.channels"])
