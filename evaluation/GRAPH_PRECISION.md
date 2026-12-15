@@ -103,6 +103,8 @@ All three processes exited cleanly. The 36 SGFs agreed with the arena totals. Re
 
 The local `artifacts/overnight-precision-2026-12-13/ranked-rematch/` directory holds `run.sh`, the arena and model hashes, per-board JSON, logs, SGFs, `check.py` and replay counts in `placements.txt`. The run used `e8bcf2a`.
 
+The [follow-up diagnosis](LEARNING_TARGETS.md) isolates the opening regression to the policy below the root and includes an [interactive review of 16 targets](../dashboard/reports/learning-targets.html).
+
 ## Local reproduction
 
 The audit used the combined `precision-integration` worktree at `4f2a338`. Under `artifacts/precision-routing-2026-12-13/graph-check/`, `input.py` joins the saved routing labels and teacher pairs. `split.rs` uses the census signature and checks matching link endpoints before comparing kinds. Pipe the input through the compiled `split` to produce `extended.txt`. Strip the first column to produce `table.txt`. Run `report.py` and `split.py` with the training Python. The census input is `artifacts/vertex-slots-2026-12-13/effects3.jsonl`. The per-link direction check is in `teacher.rs` and `teacher-flips.txt`. No new training or games were run.

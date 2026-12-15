@@ -1,0 +1,82 @@
+# Why update 38 lost with ranked snapping
+
+14 December 2026 · [Review 16 learning targets](../dashboard/reports/learning-targets.html) · [Overnight experiment and matches](GRAPH_PRECISION.md#overnight-results)
+
+**Keep update 36.** The biggest problem we could reproduce was how update 38 searches replies. It could choose a reasonable move on a saved board and still miss the other player's resources over a sequence. The evidence localizes the regression to the policy below the root. We have yet to identify which training change caused it.
+
+## Swap one part of search at a time
+
+Against a fixed update 36, keep 38's value estimates everywhere and its policy at the root. Use 36 to propose and weight moves at all deeper nodes, for both players within the candidate's tree. The mean opening evaluation recovers by **+0.591 ±0.176**. Reverse the experiment and put only 38's deeper policy into 36. The resulting player falls well behind. Both networks and a third frozen checkpoint agree on the direction.
+
+| Candidate | Root policy | Reply sampler | Reply priors | Value | Opening utility from 34 |
+|---|---:|---:|---:|---:|---:|
+| both | 38 | 38 | 38 | 38 | −0.494 ±0.146 |
+| old_inner | 38 | 36 | 36 | 38 | +0.098 ±0.126 |
+| new_inner | 36 | 38 | 38 | 36 | −0.635 ±0.084 |
+| old_sampler | 38 | 36 | 38 | 38 | −0.214 ±0.110 |
+| old_prior | 38 | 38 | 36 | 38 | −0.440 ±0.112 |
+| new_root | 38 | 36 | 36 | 36 | +0.030 ±0.111 |
+| old_root | 36 | 38 | 38 | 38 | −0.619 ±0.087 |
+| value | 36 | 36 | 36 | 38 | +0.032 ±0.110 |
+| policy | 38 | 38 | 38 | 36 | −0.657 ±0.111 |
+
+The swap of just the sampler gained +0.280 ±0.139 relative to 38. Swapping only the priors gained +0.054 ±0.174. The two roles interact, so these effects need not add up. The benefit of swapping both was +0.550, +0.466 and +0.758 on widths 18, 28 and 38.
+
+Each row used eight new seeds per width, both colors per seed, for 432 openings total. Each side used ranked Gumbel-32 with 800 simulations, coarse pool 16, widening coefficient 4, no added root noise and komi 28 / width². We stopped after 16, 32 or 64 plies respectively and scored the board from the candidate's perspective on a −1 to +1 scale. We averaged the two colors first. The ± figures are 1.96 standard errors over 24 pairs, paired by seed for differences. All configurations finished at their intended horizon. These are exploratory static estimates. The three models share training history. The probe uses leaf batches of four versus one in the arena. It measures neither wins nor time efficiency. A mixed evaluator can need two network calls per leaf.
+
+## Why the training objective deserves attention
+
+The [precision teacher](GRAPH_PRECISION.md#overnight-pilot) can route to a region, generate an exact cut and compare multiple points inside a cell. The global policy learns their **sum** relative to other searched cells. It can give high probability to a cell because one very specific off-center move works there. The separate within-cell scorer needs multiple alternatives to express which one works.
+
+[Inside search](../crates/vgo-search/src/mcts/node.rs), that same global map serves two more jobs. The [sampler](../crates/vgo-search/src/coarse_fine.rs) softmaxes the maximum legal logit in each 16 × 16 block, then samples a legal cell within the block. It draws with replacement. The move uses the center or a legal projection. The search then normalizes the logits of distinct children and pass to allocate exploration. Ranked snapping at the root leaves this path unchanged.
+
+Applying those two sampling stages to the held-out boards gives a concrete prediction about reply coverage. On the 1,510 earlier width-38 positions, the average probability of the most likely draw grew from 7.2% to 13.6%. The expected number of distinct placement cells in 16 draws fell from 14.45 to 13.25. The chance of needing a projection rose from 28.9% to 39.5%. On 1,115 precision width-38 boards, distinct cells fell from 14.64 to 13.20. We computed this as the sum of 1 − (1 − p)¹⁶ across cells. This uses saved roots as a proxy for interior boards. On earlier width-18 boards coverage actually rose from 13.52 to 13.71, yet the playing deficit remained. Simple concentration alone looks insufficient.
+
+### A second problem with the labels
+
+On one saved root from each of 256 precision games, take the most likely exact move in the cell with the highest total target. In **85 of 256** cases it received just 18 visits (70 cases) or 55 visits (15 cases) of 3,000. Its average exact target share in those 85 was 84.3%. Force that move and the move that search actually played, then give both two fresh 320-simulation PUCT searches from update 34 with matched seeds. The favorite led by more than 0.02 utility in 12, trailed in 30 and was within 0.02 in 43. Its mean advantage was −0.0252 ±0.0177. The other 171 averaged +0.0010.
+
+In [position 1](../dashboard/reports/learning-targets.html#1), White's D got over 99.95% after 18 visits. B was played after 596 visits. The original Q values favored D, −0.087 versus −0.283. The rechecks favored B, −0.135 versus −0.431. The completed-Q bonus rescales each visited mean using the same multiplier, set by the *most* visited move. Here it is (50 + 596) × 0.1 = 64.6 across the Q range. This can amplify an early lucky estimate. [Prior work](RECHECK.md) found the same failure mode on ordinary data, so its presence alone cannot explain the regression.
+
+The page is deliberately selective. Positions 1–6 show early eliminations including two counterexamples, 7–12 compare moves in the same cell, and 13–16 show network disagreements. Use **Hide answers**, **Focus**, and **After** to compare links and captures. Letters stay fixed when answers are revealed. The input layers show the original board. Game outcomes belong to the sequence actually played.
+
+## Input and prediction checks
+
+Sample up to five 3,000-simulation roots from ply 4 onward per eligible game using the global learner's validation split and excluding mixed behavior models. The earlier set spans updates 31–36 and the precision set spans 36–38. The conditional scorer used a different split. All 5,324 boards agreed exactly between the learner's packed states and independent Rust rasterization from the saved coordinates for bits, dense plane and constants. Outcome signs matched the mover. All 2,130 precision roots reproduced the saved policy support, cell sums within 1e−6, and played cell. Only 0.19% of target mass was in cells masked by the ordinary grid. These checks leave open whether the input preserves enough local geometry.
+
+| Validation set | Update | Value MSE | Cell cross-entropy | Top target in legal top 32 |
+|---|---:|---:|---:|---:|
+| Earlier, 3,194 boards / 639 games | 36 | 0.7039 | 2.8715 | 53.4% |
+| | 37 | 0.7074 | 2.8837 | 53.2% |
+| | 38 | 0.7011 | 2.9080 | 52.9% |
+| | 39 | 0.7031 | 2.9382 | 52.5% |
+| Precision, 2,130 boards / 427 games | 36 | 0.6336 | 2.9592 | 46.3% |
+| | 37 | 0.6287 | 2.6019 | 58.3% |
+| | 38 | 0.6301 | 2.4996 | 59.2% |
+| | 39 | 0.6159 | 2.4664 | 58.6% |
+
+Compare checkpoints within each set. The two cohorts have different teachers and board distributions. Cross-entropy normalizes over searched cells. Top 32 uses the full legal grid and pass. Repeating FP32 evaluation of 36 and 38 with the learner's ridge quantization changed cross-entropy by at most 0.0001 to the displayed precision. On 5,868 pre-move boards from the ranked rematch, value MSE was 0.2495 and 0.2479 respectively.
+
+A single-move test even favored 38. On 256 games from each set, one board per game, we forced the choices from fresh 400-simulation ranked searches and used the same two update-34 rechecks. Update 38 gained +0.0272 [0.0120, 0.0425] overall, +0.0542 on earlier boards and +0.0002 on precision boards. Sequences against the fixed opponent exposed the weakness that this test missed.
+
+## Next decision
+
+Use the old interior policy as a diagnostic control. Collect interior boards from matched openings, force ordinary and refined moves in the same cells and measure which good replies survive the actual draw budget. Compare a small separate proposal head trained on ordinary replies with a shared policy regularized toward 36 on those boards. Independently test visit-dependent shrinkage of the completed-Q bonus. Screen on fresh openings and measure throughput before spending a full matched-compute arena. Keep the baseline and training schedule unchanged meanwhile.
+
+## Reproducing the openings
+
+The [probe](../crates/vgo-selfplay/examples/target_probe.rs) runs in the main checkout. It takes old, new and judge ONNX files followed by a TensorRT cache directory. The run used the overnight copies of 36 and 38 and update 34 from the earlier mixed run. The [driver](target_openings.py) validates the configuration set and reports paired estimates. Changing the batch order can introduce numerical variation.
+
+```bash
+source scripts/env/ort.sh
+cargo build --release -p vgo-selfplay --example target_probe
+models=artifacts/overnight-precision-2026-12-13/run/models
+judge=artifacts/mixed-rl-2026-12-06/run/models/update-000034.onnx
+cache=artifacts/precision-routing-2026-12-13/integration/artifacts/onnx-cache
+python3 evaluation/target_openings.py --generate | timeout 900 target/release/examples/target_probe \
+  "$models/update-000036.onnx" "$models/update-000038.onnx" "$judge" "$cache" \
+  --workers 64 --simulations 800 > openings.jsonl
+python3 evaluation/target_openings.py < openings.jsonl
+```
+
+Local data under `artifacts/learning-targets-2026-12-14/` include `all-open.jsonl`, `final.log`, the one-move inputs and outputs, `sample.py`, `eval.py`, `stats.py`, `sampling.py`, `details.py`, the page generator and browser smoke test. The opening results were gathered in three batches. One launcher ended before its subprocess finished. All 144 records from that batch were recovered and validated alongside the other 288.
