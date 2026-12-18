@@ -1,0 +1,82 @@
+{
+  "schema": "vgo.bot-release.v1",
+  "tag": "bot-v2.0",
+  "version": "2.0",
+  "raster_kind": "compact-safe",
+  "download": "https://github.com/tommyyliu/vgo/releases/download/bot-v2.0/",
+  "bundle_commit": "2a5050a3fd1e",
+  "onnxruntime_web": "1.20.1",
+  "model": {
+    "checkpoint_sha256": "3714d879ccca3d6fc360afd3249da7059733e8b08e17e71d912392542c9ab40b",
+    "opset": 20,
+    "input": {
+      "name": "states",
+      "dtype": "float32",
+      "shape": [
+        "batch",
+        9,
+        128,
+        128
+      ],
+      "minimum_batch": 1,
+      "maximum_batch": 8
+    },
+    "outputs": [
+      {
+        "name": "policy_logits",
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          16385
+        ]
+      },
+      {
+        "name": "values",
+        "dtype": "float32",
+        "shape": [
+          "batch"
+        ]
+      }
+    ],
+    "model": {
+      "architecture": "ddrnet",
+      "raster_kind": "compact-safe",
+      "width": 64,
+      "blocks": 16,
+      "norms_per_block": 1,
+      "parameters": 4456490
+    }
+  },
+  "files": [
+    {
+      "name": "vgo-bot-a5c7c7a3.js",
+      "role": "bundle",
+      "size": 724214,
+      "sha256": "a5c7c7a308e1051a8ba4bef4b30b88b7239786ecad580b500212611e2474ad89"
+    },
+    {
+      "name": "model-f846a7e2.onnx",
+      "role": "model",
+      "size": 17154593,
+      "sha256": "f846a7e2cace6d2fd25ab0a769494345ee1e4a1f8ad71747ac6310e99e75c236"
+    },
+    {
+      "name": "ort.all.min.mjs",
+      "role": "onnxruntime",
+      "size": 731232,
+      "sha256": "0c1e76607139b7876c39cbcd3b86e6202b55581d17cfc079282f98fcfdbe11be"
+    },
+    {
+      "name": "ort-wasm-simd-threaded.jsep.mjs",
+      "role": "onnxruntime",
+      "size": 46839,
+      "sha256": "2fb14505d39926e4c544de8c57fe59a2f2bc74caba6f71890be9afecc5046758"
+    },
+    {
+      "name": "ort-wasm-simd-threaded.jsep.wasm",
+      "role": "onnxruntime",
+      "size": 21663894,
+      "sha256": "185b0861a6cd6cbdfb057289338090436483cc59e10a7bc83bd167b15531a51b"
+    }
+  ]
+}
