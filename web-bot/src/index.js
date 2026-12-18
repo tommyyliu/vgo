@@ -39,7 +39,7 @@
 // Owning the loop is what makes the budget a *time* rather than a simulation
 // count, which is what lets one setting be sensible on a desktop and a phone.
 
-import initWasm, { Game } from '../vendor/vgo_wasm.js';
+import initWasm, { Game, rasterKindForChannels } from '../vendor/vgo_wasm.js';
 
 /// Replaced by build.js with a base64 string in the bundled build. Null here,
 /// in the source tree, where the loader's own default finds vgo_wasm_bg.wasm
@@ -99,6 +99,23 @@ const DEFAULT_LEAF_BATCH = 8;
 /// The defaults in `vgo-serve-move` and the old shard pipeline were 4, which no run has
 /// used; that is where this constant was first copied from.
 const DEFAULT_COARSE_POOL = 16;
+
+/// How the root chooses, as the arena's `--search-options`: a Gumbel root over
+/// 32 moves, placements ranked within each sampled cell, at the root and on
+/// first selection below it. This is how the v2 models are rated and how their
+/// self-play searches (less its exploration noise), so the browser plays the
+/// search the model was measured with. A Gumbel root plans Sequential Halving
+/// for `maxSimulations`, which is why that has a real default below.
+const DEFAULT_SEARCH_OPTIONS = 'gumbel=32,gumbel-refine=ranked,rank-replies';
+
+/// The simulations a Gumbel root plans for when the host gives none: the
+/// budget the models are rated at. A search stopped by the clock first plays
+/// from the phases it finished.
+const DEFAULT_MAX_SIMULATIONS = 800;
+
+/// The layout a model is read as when it declares no channel count. Every
+/// model released since v2.0 is `compact-safe`.
+const DEFAULT_RASTER_KIND = 'compact-safe';
 
 /// Five seconds. Long enough to be worth the wait, short enough that a player
 /// does not think the page has hung, and around 3,200 simulations on a discrete
@@ -244,8 +261,14 @@ async function resolveOrt(options) {
 ///                       needed when neither the bundled copy nor the file next
 ///                       to the glue is available.
 ///   leafBatch           positions per inference. Default 8.
-///   coarsePool          policy sampling factor. Default 4. See above; this is
+///   coarsePool          policy sampling factor. Default 16. See above; this is
 ///                       a property of the trained model, not a preference.
+///   rasterKind          the layout the model reads. Default: the one whose
+///                       planes match the model's input channels
+///                       (`compact-radius` 7, `compact-safe` 9).
+///   searchOptions       the root's rules, as the arena's `--search-options`.
+///                       Default 'gumbel=32,gumbel-refine=ranked,rank-replies';
+///                       '' is plain PUCT.
 export async function createBot(options = {}) {
   const { modelUrl, modelBuffer } = options;
   if (!modelUrl && !modelBuffer) {
@@ -262,19 +285,31 @@ export async function createBot(options = {}) {
   } catch (error) {
     throw new VgoBotError('inference', `could not load the model: ${error?.message ?? error}`, error);
   }
-  // The engine always writes `compact-radius`, the layout every model trains
-  // on. Check the model agrees now rather than on the first move, several
-  // seconds of download later, as an opaque shape error from onnxruntime.
-  const channels = new Game(DEFAULT_RADIUS, 0).rasterChannels();
+  // Find the layout now rather than on the first move, several seconds of
+  // download later, as an opaque shape error from onnxruntime.
   const declared = modelInputShape(session);
+  const rasterKind = options.rasterKind
+    ?? (declared === null ? DEFAULT_RASTER_KIND : rasterKindForChannels(declared.channels));
+  if (rasterKind === undefined) {
+    throw new VgoBotError(
+      'unsupported',
+      `the model takes ${declared.channels} channels, which no layout this bot can write has`,
+    );
+  }
+  const probe = new Game(DEFAULT_RADIUS, 0);
+  try {
+    probe.setRasterKind(rasterKind);
+  } catch (error) {
+    throw new VgoBotError('unsupported', String(error?.message ?? error), error);
+  }
+  const channels = probe.rasterChannels();
   if (declared !== null && declared.channels !== channels) {
     throw new VgoBotError(
       'unsupported',
-      `the model takes ${declared.channels} channels but compact-radius has ${channels}; ` +
-      'it was exported from an older layout.',
+      `the model takes ${declared.channels} channels but ${rasterKind} has ${channels}`,
     );
   }
-  return new Bot(ort, session, options, channels, declared?.raster ?? DEFAULT_RASTER);
+  return new Bot(ort, session, options, rasterKind, channels, declared?.raster ?? DEFAULT_RASTER);
 }
 
 /// The model's declared channel count and raster size, or null when the session
@@ -301,14 +336,16 @@ function modelInputShape(session) {
 
 class Bot {
   #ort; #session; #inputName; #policySize; #leafBatch; #coarsePool;
-  #channels; #raster; #disposed = false;
+  #rasterKind; #searchOptions; #channels; #raster; #disposed = false;
 
-  constructor(ort, session, options, channels, raster) {
+  constructor(ort, session, options, rasterKind, channels, raster) {
     this.#ort = ort;
     this.#session = session;
     this.#inputName = session.inputNames[0];
     this.#leafBatch = Math.max(1, Math.floor(options.leafBatch ?? DEFAULT_LEAF_BATCH));
     this.#coarsePool = Math.max(0, Math.floor(options.coarsePool ?? DEFAULT_COARSE_POOL));
+    this.#rasterKind = rasterKind;
+    this.#searchOptions = String(options.searchOptions ?? DEFAULT_SEARCH_OPTIONS);
     this.#channels = channels;
     this.#raster = raster;
     this.#policySize = null;
@@ -324,8 +361,9 @@ class Bot {
       leafBatch: this.#leafBatch,
       coarsePool: this.#coarsePool,
       raster: this.#raster,
-      rasterKind: 'compact-radius',
+      rasterKind: this.#rasterKind,
       channels: this.#channels,
+      searchOptions: this.#searchOptions,
     };
   }
 
@@ -352,7 +390,9 @@ class Bot {
   ///                   discarding a finished evaluation to hit a deadline
   ///                   exactly would be paying for the wrong thing.
   ///   maxSimulations  hard cap, for a difficulty setting that must be equal
-  ///                   across machines rather than equal in wall time.
+  ///                   across machines rather than equal in wall time. Default
+  ///                   800. A Gumbel root also plans its halving for it, so it
+  ///                   should be about what the clock allows.
   ///   seed            search is deterministic given a seed. Random by default,
   ///                   so a rematch is not a replay; fix it to reproduce a game.
   ///   signal          an AbortSignal. Checked between rounds; aborting rejects
@@ -362,7 +402,7 @@ class Bot {
     if (this.#disposed) throw new VgoBotError('unsupported', 'this bot has been disposed');
     const {
       thinkMillis = DEFAULT_THINK_MILLIS,
-      maxSimulations = 0x3fffffff,
+      maxSimulations = DEFAULT_MAX_SIMULATIONS,
       seed = Math.floor(Math.random() * 0x7fffffff),
       signal,
       onProgress,
@@ -374,6 +414,7 @@ class Bot {
 
     const parsed = readPosition(position);
     const game = new Game(parsed.radius, parsed.komi);
+    game.setRasterKind(this.#rasterKind);
     try {
       game.setStones(parsed.stones, parsed.toMove, parsed.ply, parsed.passes);
     } catch (error) {
@@ -389,12 +430,13 @@ class Bot {
     // Read the policy width from the model on first use rather than assuming it.
     this.#policySize ??= await this.#probePolicySize();
 
-    const search = game.search(
+    const search = game.searchWithOptions(
       Math.max(1, Math.floor(maxSimulations)),
       BigInt(seed),
       this.#policySize,
       this.#coarsePool,
       this.#leafBatch,
+      this.#searchOptions,
     );
     const started = performance.now();
     const deadline = started + thinkMillis;

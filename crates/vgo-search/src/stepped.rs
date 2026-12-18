@@ -794,6 +794,8 @@ mod tests {
                         "",
                         "gumbel=8",
                         "gumbel=16,gumbel-noise=1",
+                        // What the browser bot v2 plays with.
+                        "gumbel=32,gumbel-refine=ranked,rank-replies",
                         "fpu=0.2,prior-ties,top=2",
                     ]
                 };

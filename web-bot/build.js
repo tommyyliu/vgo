@@ -46,12 +46,18 @@ const [glueSource, wasmBytes, apiSource] = await Promise.all([
   readFile(join(here, 'src', 'index.js'), 'utf8'),
 ]);
 
-// The glue is a module with three exports and no imports, which is what makes
+// The glue is a module with four exports and no imports, which is what makes
 // concatenation safe: turn the exports into plain declarations and it becomes an
 // ordinary block of code.
 let glue = glueSource;
 glue = replaceOnce(glue, 'export class Game {', 'class Game {', 'Game export');
 glue = replaceOnce(glue, 'export class Search {', 'class Search {', 'Search export');
+glue = replaceOnce(
+  glue,
+  'export function rasterKindForChannels(',
+  'function rasterKindForChannels(',
+  'rasterKindForChannels export',
+);
 glue = replaceOnce(
   glue,
   'export { initSync, __wbg_init as default };',
@@ -65,7 +71,7 @@ if (/^\s*import\s/m.test(glue)) {
 // Our module imports exactly one thing, from the glue we just inlined.
 let api = replaceOnce(
   apiSource,
-  "import initWasm, { Game } from '../vendor/vgo_wasm.js';",
+  "import initWasm, { Game, rasterKindForChannels } from '../vendor/vgo_wasm.js';",
   'const initWasm = __wbg_init;',
   'engine import',
 );

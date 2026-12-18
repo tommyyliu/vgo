@@ -118,16 +118,24 @@ the manifest against that pin and each file against the manifest.
 | `executionProviders` | `['webgpu','wasm']` | ORT takes the first that initialises |
 | `leafBatch` | 8 | positions per inference |
 | `coarsePool` | 16 | how candidates are drawn from the policy map |
+| `rasterKind` | from the model | the layout the model reads: `compact-radius` or `compact-safe` |
+| `searchOptions` | `gumbel=32,gumbel-refine=ranked,rank-replies` | the root's rules, as the arena's `--search-options`; `''` is plain PUCT |
 | `wasm` | inlined | override for the engine binary; only needed in unusual hosting |
 
 Expensive, and worth doing once when a board loads rather than when a player
 asks for a move: it fetches tens of megabytes of model and compiles a WebGPU
 pipeline.
 
-**The model must be a `compact-radius` export.** That is the only layout the
-engine writes. The raster size is read from the model's input shape, so 128 and
-256 exports both work; `createBot` refuses a model whose channel count does not
-match.
+**The model must be a `compact-radius` or `compact-safe` export.** Those are
+the layouts the engine writes for a browser, and `createBot` picks the one whose
+planes match the model's input channels (7 and 9), or takes `rasterKind`. The
+raster size is read from the model's input shape, so 128 and 256 exports both
+work; `createBot` refuses a model whose channel count matches neither.
+
+**The search is the one the models are rated with:** a Gumbel root over 32
+moves with placements ranked inside each cell (`searchOptions`, default
+`gumbel=32,gumbel-refine=ranked,rank-replies`). A Gumbel root plans its halving
+for `maxSimulations`, so pass about what the clock allows; it defaults to 800.
 
 **Leave `coarsePool` alone unless you know why you are changing it.** Zero is not
 "off" — it makes the search draw candidate moves from a quasi-random sequence

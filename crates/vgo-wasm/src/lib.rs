@@ -74,8 +74,8 @@ pub struct StoneView {
 
 #[wasm_bindgen]
 impl Game {
-    /// An empty board. The model input is always `compact-radius`, the layout
-    /// every model trains on.
+    /// An empty board, rasterized as `compact-radius` until
+    /// [`Self::set_raster_kind`] says otherwise.
     #[wasm_bindgen(constructor)]
     pub fn new(radius: f64, komi: f64) -> Game {
         Game {
@@ -83,6 +83,16 @@ impl Game {
             ply: 0,
             raster_kind: RasterKind::CompactRadius,
         }
+    }
+
+    /// Rasterize as the named layout from now on: the one the model was trained
+    /// on, which its export's manifest names. Only the layouts a browser model
+    /// has shipped with are taken, so a model needing another fails here rather
+    /// than as a channel count onnxruntime refuses.
+    #[wasm_bindgen(js_name = setRasterKind)]
+    pub fn set_raster_kind(&mut self, name: &str) -> Result<(), JsValue> {
+        self.raster_kind = browser_raster_kind(name)?;
+        Ok(())
     }
 
     /// The layout this game rasterizes, as its canonical name.
@@ -497,6 +507,34 @@ impl Search {
     }
 }
 
+/// The layouts a browser model has shipped with: `compact-radius` (bots v1.x)
+/// and `compact-safe`, which adds the two planes of links a single placement
+/// cannot cut (bots v2.x).
+const BROWSER_RASTER_KINDS: [RasterKind; 2] = [RasterKind::CompactRadius, RasterKind::CompactSafe];
+
+fn browser_raster_kind(name: &str) -> Result<RasterKind, JsValue> {
+    let kind: RasterKind = name
+        .parse()
+        .map_err(|_| JsValue::from_str(&format!("unknown raster kind {name}")))?;
+    if BROWSER_RASTER_KINDS.contains(&kind) {
+        Ok(kind)
+    } else {
+        Err(JsValue::from_str(&format!(
+            "raster kind {name} is not one the browser bot supports"
+        )))
+    }
+}
+
+/// The browser layout whose planes match a model's input channels, by
+/// canonical name, or undefined when none does.
+#[wasm_bindgen(js_name = rasterKindForChannels)]
+pub fn raster_kind_for_channels(channels: usize) -> Option<String> {
+    BROWSER_RASTER_KINDS
+        .iter()
+        .find(|kind| kind.channels() == channels)
+        .map(|kind| kind.as_str().to_string())
+}
+
 fn colour_name(colour: Color) -> String {
     match colour {
         Color::Black => "black".to_string(),
@@ -529,6 +567,25 @@ mod tests {
         assert!(game.pass());
         assert!(game.finished());
         assert!(!game.place(0.2, 0.2), "a finished game takes no moves");
+    }
+
+    #[test]
+    fn the_browser_layouts_are_found_by_their_channels() {
+        assert_eq!(
+            super::raster_kind_for_channels(7).as_deref(),
+            Some("compact-radius")
+        );
+        assert_eq!(
+            super::raster_kind_for_channels(9).as_deref(),
+            Some("compact-safe")
+        );
+        assert_eq!(super::raster_kind_for_channels(11), None);
+        let mut game = Game::new(1.0 / 18.0, 0.1);
+        assert_eq!(game.raster_channels(), 7);
+        assert!(game.set_raster_kind("compact-safe").is_ok());
+        assert_eq!(game.raster_kind(), "compact-safe");
+        assert_eq!(game.raster_channels(), 9);
+        assert_eq!(game.raster(32).unwrap().len(), 9 * 32 * 32);
     }
 
     #[test]
