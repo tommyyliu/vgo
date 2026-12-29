@@ -126,7 +126,7 @@ unchanged so existing site pins remain valid.
 | `executionProviders` | `['webgpu','wasm']` | ORT takes the first that initialises |
 | `leafBatch` | 8 | positions per inference |
 | `coarsePool` | 16 | how candidates are drawn from the policy map |
-| `rasterKind` | from the model | the layout the model reads: `compact-radius` or `compact-safe` |
+| `rasterKind` | from the model when available, otherwise `compact-safe` | the layout the model reads: `compact-radius` or `compact-safe` |
 | `searchOptions` | `gumbel=32,gumbel-refine=ranked,rank-replies` | the root's rules, as the arena's `--search-options`; `''` is plain PUCT |
 | `wasm` | inlined | override for the engine binary; only needed in unusual hosting |
 
@@ -134,11 +134,15 @@ Expensive, and worth doing once when a board loads rather than when a player
 asks for a move: it fetches tens of megabytes of model and compiles a WebGPU
 pipeline.
 
-**The model must be a `compact-radius` or `compact-safe` export.** Those are
-the layouts the engine writes for a browser, and `createBot` picks the one whose
-planes match the model's input channels (7 and 9), or takes `rasterKind`. The
-raster size is read from the model's input shape, so 128 and 256 exports both
-work; `createBot` refuses a model whose channel count matches neither.
+**The model must be a `compact-radius` or `compact-safe` export.** When the
+runtime exposes the input shape, `createBot` reads the raster size and selects
+the layout by channel count (7 or 9). It rejects other channel counts.
+
+The shipped onnxruntime-web 1.20.1 can omit the input shape. In that case this
+bundle defaults to a 128 × 128 `compact-safe` raster for bot-v2.0. **To use
+the v1.1 model with this bundle, pass `rasterKind: 'compact-radius'`** to
+`createBot`. A host that reads a release manifest can pass
+`rasterKind: manifest.raster_kind` for either version.
 
 **The search is the one the models are rated with:** a Gumbel root over 32
 moves with placements ranked inside each cell (`searchOptions`, default
