@@ -108,6 +108,14 @@ the manifest against that pin and each file against the manifest.
 - `releases/` keeps each published release's `manifest.json`, so the record
   survives in git.
 
+### Reproducing bot-v2.0
+
+Build from [`2a5050a81911`](https://github.com/tommyyliu/vgo/commit/2a5050a8191145e8f7183c93effbb4927b622324)
+to reproduce `vgo-bot-a5c7c7a3.js` byte for byte. The
+[published manifest](releases/bot-v2.0.json) mistakenly lists `2a5050a3fd1e`
+as `bundle_commit`. Its bundle checksum is correct. The manifest stays
+unchanged so existing site pins remain valid.
+
 ## `createBot(options)`
 
 | option | default | what it does |
