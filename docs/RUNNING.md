@@ -224,6 +224,12 @@ cell. The target and loss use the conditional distribution over the root's
 returned legal moves including pass, with logits `policy_logit + sigma(completed_q)`.
 Earlier shards continue to use their visit-derived targets.
 
+A winning second pass takes priority in every Gumbel search. The engine
+must confirm that the pass ends the game with a win for the mover. This
+takes one terminal simulation after root evaluation. The policy assigns all
+mass to pass and keeps the other legal sampled moves in the loss denominator,
+excluding placements with the same successor as pass.
+
 ### Randomized search-budget experiment
 
 The continuous generator accepts `--full-search-fraction 0.25
@@ -232,9 +238,9 @@ first turn is full; later turns choose a seeded full/fast budget. Fast turns
 disable root noise and move temperature. The search tail can reduce either
 budget further, and does the same. Defaults keep every turn full, preserving the existing recipe.
 
-Only full-selected turns enter replay: **both policy and value training use
-these rows with their normal weights**. Fast turns still determine the final
-outcome, and their root values feed tail calibration. `games.jsonl` contains
+Replay includes full turns and any fast turn that claims a winning second
+pass. Policy and value training use these rows with their normal weights.
+Other fast turns still affect the final outcome and tail calibration. `games.jsonl` contains
 per-ply `search_budgets` and `policy_eligible` arrays; join replay rows by ply.
 Telemetry distinguishes searched plies from policy-eligible plies and actually
 published samples. Budget and eligibility are different in the tail.

@@ -192,11 +192,10 @@ was played at none — but it is a large handicap, not a neutral setting. At kom
 is **0.104**, and it drifts as the models improve, so treat it as a number to
 re-measure rather than a constant.
 
-**`passes` is how many consecutive passes precede this position.** A search that
-believes nobody has passed does not know that passing now would end the game, so
-it can neither pass to close out a win nor see that passing while behind hands
-over the result. A board full of stones does not carry this. If your site tracks
-it — and it must, to end games at all — send it.
+**Send `passes` with the position.** Count consecutive passes, including
+placements that leave the stones unchanged. When `passes` is 1 and passing
+wins immediately, Gumbel search returns pass after one terminal simulation.
+The board alone cannot tell the bot whether a pass would end the game.
 
 ## `chooseMove(position, options)`
 

@@ -184,7 +184,7 @@ struct Config {
     raster_kind: RasterKind,
     #[arg(long, default_value_t = 1600)]
     simulations: u32,
-    /// Full-search probability; fast turns are omitted from training replay.
+    /// Full-search probability. Fast turns enter replay only for proven Gumbel pass wins.
     #[arg(long, default_value_t = 1.0)]
     full_search_fraction: f64,
     #[arg(long, default_value_t = 200)]
@@ -1503,6 +1503,50 @@ mod tests {
             &vgo_search::EvaluationError::new("inference failed"),
             true
         ));
+    }
+
+    #[test]
+    fn confirmed_win_on_a_fast_turn_is_kept_as_a_pass_target() {
+        // At r=.4 every placement on this empty board is a no-op. Black
+        // passes effectively, so White can end the game with komi.
+        let config = Config::parse_from([
+            "generator",
+            "--output-root",
+            "unused",
+            "--label",
+            "test",
+            "--simulations",
+            "16",
+            "--fast-simulations",
+            "4",
+            "--full-search-fraction",
+            "0.000001",
+            "--max-plies",
+            "5",
+            "--radius",
+            "0.4",
+            "--komi-low",
+            "0.01",
+            "--komi-high",
+            "0.01",
+            "--gumbel-candidates",
+            "4",
+            "--policy-resolution",
+            "16",
+        ]);
+        let game = generate_game(
+            &config.game_settings().unwrap(),
+            &NaiveEvaluator,
+            99,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(game.record.search_budgets, [16, 1]);
+        assert_eq!(game.record.policy_eligible, [true, true]);
+        assert_eq!(game.samples.len(), 2);
+        assert_eq!(game.samples[1].selected_action, 256);
+        assert_eq!(game.samples[1].policy[256], 1.0);
+        assert_eq!(game.samples[1].value, 1.0);
     }
 
     #[test]

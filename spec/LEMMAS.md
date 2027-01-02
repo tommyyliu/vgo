@@ -1021,6 +1021,22 @@ and backups gives the same evaluations and statistics. Only root actions are ret
 and the root is unchanged. This does not cover a clock that stops different searches
 after different numbers of rounds. QED
 
+### E20. Claiming a terminal win by passing
+
+*Status: Proved for win/draw/loss utility.* Used by `Node::prepare_root`.
+
+**Claim.** If the rules engine resolves a pass at a playable root to a
+finished position won by the mover, choosing pass achieves the maximum
+possible win utility.
+
+**Proof.** Under [the passing rule](FORMAL.md#6-passing-and-repetition),
+the second consecutive pass ends play. The opponent has no reply. The engine
+scores the resulting board with its komi, so a win has utility +1 for the
+mover. Every continuation has utility at most +1. A legal placement with the
+same complete successor has the same payoff and can be represented by pass.
+This argument says nothing about point margin, uniqueness of the best move,
+or how a finite search would otherwise play. QED
+
 ### N1. Length comparison
 
 *Status: Proved for `t < 2^511`.* Used by `length_below`. Outside that range the shortcut

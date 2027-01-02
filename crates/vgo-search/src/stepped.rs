@@ -267,7 +267,7 @@ impl SteppedSearch {
         }
     }
 
-    /// Whether the simulation budget is spent and [`Self::finish`] may be called.
+    /// Whether the search has claimed a win or spent its budget and [`Self::finish`] may be called.
     #[must_use]
     pub fn finished(&self) -> bool {
         matches!(self.stage, Stage::Finished { .. })
@@ -382,11 +382,14 @@ impl SteppedSearch {
                     evaluation,
                     self.match_seed,
                 ));
-                root.mark_root();
                 self.outstanding.clear();
-                self.stage = Stage::Ready {
-                    root,
-                    remaining: self.config.simulations,
+                self.stage = if root.prepare_root(self.config, &mut self.stats) {
+                    Stage::Finished { root }
+                } else {
+                    Stage::Ready {
+                        root,
+                        remaining: self.config.simulations,
+                    }
                 };
                 Ok(())
             }

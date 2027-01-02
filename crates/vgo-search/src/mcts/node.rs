@@ -110,8 +110,9 @@ pub(crate) struct Node {
 
 /// What a Gumbel root keeps between simulations.
 pub(super) struct GumbelRoot {
+    pub(super) claimed_pass: bool,
     /// `g + logit` for each child the root considers, aligned with `children`,
-    /// and `None` for the pass when it is kept only as the fallback move.
+    /// or `None` for a fallback. Only pass is eligible on a proven win.
     scores: Vec<Option<f64>>,
     /// Sequential Halving's visit target for each simulation, by index.
     schedule: Vec<u32>,
@@ -274,6 +275,40 @@ impl Node {
         self.is_root = true;
     }
 
+    /// Resolve a winning second pass before the first round, including for
+    /// stepped callers that may stop immediately after the root evaluation.
+    pub(crate) fn prepare_root(&mut self, config: SearchConfig, stats: &mut SearchStats) -> bool {
+        self.mark_root();
+        let Some(gumbel) = config.gumbel else {
+            return false;
+        };
+        if self.position.consecutive_passes() == 0 {
+            return false;
+        }
+        let pass = Action::Pass.apply(&self.position);
+        if pass.position.phase() != Phase::Finished
+            || pass.analysis.outcome.winner != Some(self.position.to_move())
+        {
+            return false;
+        }
+
+        // [E20] Keep the sampled alternatives for policy training. Resolve
+        // them after refinement to omit refusals and aliases of the win.
+        self.widen_gumbel(config, gumbel, stats, Some(&pass.position));
+        let index = self
+            .children
+            .iter()
+            .position(|c| c.candidate.action == Action::Pass)
+            .expect("Gumbel always keeps pass");
+        let value = pass.analysis.outcome.black_utility();
+        let terminal = Self::terminal(pass.position, value, self.match_seed);
+        super::back_up(self, &[index], value, Some(Box::new(terminal)), stats);
+        stats.maximum_depth = 1;
+        stats.terminal_leaves += 1;
+        stats.simulations += 1;
+        true
+    }
+
     pub(crate) fn visits(&self) -> u32 {
         self.visits
     }
@@ -310,7 +345,7 @@ impl Node {
             && let Some(gumbel) = config.gumbel
         {
             if self.gumbel.is_none() {
-                self.widen_gumbel(config, gumbel, stats);
+                self.widen_gumbel(config, gumbel, stats, None);
             }
             return;
         }
@@ -434,6 +469,7 @@ impl Node {
         config: SearchConfig,
         gumbel: GumbelConfig,
         stats: &mut SearchStats,
+        winning_pass: Option<&Position>,
     ) {
         debug_assert!(self.children.is_empty(), "a Gumbel root draws once");
         let scale = gumbel.noise_scale;
@@ -523,9 +559,22 @@ impl Node {
             if rank >= considered && !is_pass {
                 continue;
             }
+            let eligible = if let Some(terminal) = winning_pass {
+                if !is_pass
+                    && candidate
+                        .action
+                        .try_apply(&self.position)
+                        .is_none_or(|result| result.position == *terminal)
+                {
+                    continue;
+                }
+                is_pass
+            } else {
+                rank < considered
+            };
             let policy_logit = evaluation.policy_logit(candidate.action);
             self.children.push(Child::fresh(candidate, policy_logit));
-            scores.push((rank < considered).then_some(score));
+            scores.push(eligible.then_some(score));
             if !is_pass {
                 stats.generated_candidates += 1;
             }
@@ -533,7 +582,12 @@ impl Node {
         normalize_priors(&mut self.children);
         self.gumbel = Some(Box::new(GumbelRoot {
             scores,
-            schedule: considered_visit_schedule(considered, config.simulations),
+            claimed_pass: winning_pass.is_some(),
+            schedule: if winning_pass.is_some() {
+                Vec::new()
+            } else {
+                considered_visit_schedule(considered, config.simulations)
+            },
         }));
     }
 
@@ -607,9 +661,11 @@ impl Node {
     }
 
     /// Conditional softmax of the original policy logits plus completed Q.
-    /// The Gumbel draw shapes which moves enter the tree, not their target logits.
+    /// A winning pass instead gets the entire target from its single visit.
     pub(super) fn completed_q_policy(&self, gumbel: GumbelConfig) -> Option<Vec<f64>> {
-        self.gumbel.as_ref()?;
+        if self.gumbel.as_ref()?.claimed_pass {
+            return Some(self.children.iter().map(|c| f64::from(c.visits)).collect());
+        }
         let sigma = self.gumbel_sigma(gumbel);
         let mut policy: Vec<_> = self
             .children

@@ -343,7 +343,11 @@ pub fn search_at_ply(
     evaluator.begin_search(position);
     crate::coarse_fine::next_grid_is_search_root();
     let mut root = Node::new(position.clone(), None, match_seed, evaluator, &mut stats)?;
-    root.mark_root();
+    if root.prepare_root(config, &mut stats) {
+        return Ok(assemble_result(
+            &root, position, config, match_seed, ply, stats,
+        ));
+    }
     if config.leaf_batch > 1 {
         run_batched_simulations(&mut root, config, match_seed, evaluator, &mut stats)?;
     } else {
@@ -430,6 +434,7 @@ pub(crate) fn assemble_result(
         .expect("search produces at least the pass child");
     SearchResult {
         action: best,
+        claimed_pass: root.gumbel.as_ref().is_some_and(|g| g.claimed_pass),
         children,
         completed_q_policy: config
             .gumbel

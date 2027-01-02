@@ -629,7 +629,7 @@ impl GameLog {
     fn record(
         &mut self,
         step: &PlayoutStep<'_>,
-        full: bool,
+        keep_target: bool,
         in_tail: bool,
         policy_config: RasterConfig,
         game: u64,
@@ -637,11 +637,11 @@ impl GameLog {
     ) {
         self.searches.record(step.search, step.position.to_move());
         self.search_budgets.push(step.search.stats.simulations);
-        self.policy_eligible.push(full);
+        self.policy_eligible.push(keep_target);
         if in_tail {
             extend_spans(&mut self.tail_spans, step.ply);
         }
-        if !full {
+        if !keep_target {
             return;
         }
         self.tail_samples += usize::from(in_tail);
@@ -705,7 +705,7 @@ pub fn generate_game_observed(
     // Cells because the playout owns the loop and both closures are its
     // arguments: the observer learns what the search closure needs next.
     let in_tail = std::cell::Cell::new(false);
-    let full_search = std::cell::Cell::new(true);
+    let keep_target = std::cell::Cell::new(true);
     let playout = play_game(
         Position::new(radius, Vec::new(), Color::Black)
             .with_ruleset(settings.ruleset)
@@ -717,16 +717,17 @@ pub fn generate_game_observed(
                 return Err(EvaluationError::new("replay generation cancelled"));
             }
             let full = is_full_search(settings, game_seed, ply);
-            full_search.set(full);
             let config = ply_search_config(settings, base_config, full, in_tail.get());
             let started = Instant::now();
             let result = search_at_ply(position, config, game_seed, evaluator, ply)?;
+            // A proven win supplies an exact policy label even on a fast turn.
+            keep_target.set(full || result.claimed_pass);
             observe(GenerationProgress {
                 radius,
                 ply,
                 maximum_plies,
                 in_tail: in_tail.get(),
-                policy_eligible: full,
+                policy_eligible: keep_target.get(),
                 simulations: result.stats.simulations,
                 evaluations: result.stats.evaluations,
                 search_duration: started.elapsed(),
@@ -736,7 +737,7 @@ pub fn generate_game_observed(
         |step| {
             log.record(
                 &step,
-                full_search.get(),
+                keep_target.get(),
                 in_tail.get(),
                 policy_config,
                 game_index,

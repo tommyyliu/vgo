@@ -492,3 +492,71 @@ fn refinement_preserves_ranked_cells_priors_and_pass() {
         assert!(changed, "{mode} never changed a placement");
     }
 }
+
+#[test]
+fn gumbel_claims_a_winning_second_pass_even_outside_the_draw() {
+    for (side, komi, black_value) in [(Color::Black, -0.01, 1.), (Color::White, 0.01, -1.)] {
+        let pos = Position::new(1. / 18., vec![], side)
+            .with_komi(komi)
+            .with_passes(1);
+        for batch in [1, 4] {
+            let mut cfg = grid_config(64);
+            cfg.leaf_batch = batch;
+            // Pass is below every placement in the ranked policy.
+            cfg.apply_options("gumbel=4").unwrap();
+            let direct = search_at_ply(&pos, cfg, 1, &RankedEvaluator, 1).unwrap();
+            assert_eq!(direct.action, Action::Pass);
+            let mut stepped = crate::SteppedSearch::new(pos.clone(), cfg, 1, 1);
+            assert_eq!(stepped.next_batch().len(), 1);
+            stepped
+                .submit(vec![RankedEvaluator.evaluate(&pos).unwrap()])
+                .unwrap();
+            assert!(stepped.finished());
+            for r in [direct, stepped.finish().unwrap()] {
+                assert_eq!(r.actions_by_preference(side)[0], Action::Pass);
+                assert!(r.claimed_pass);
+                assert_eq!(r.root_black_value(), black_value);
+                assert_eq!(r.stats.simulations, 1);
+                assert_eq!(r.stats.terminal_leaves, 1);
+                assert_eq!(r.stats.evaluations, 1);
+                assert_eq!(r.children.len(), 5);
+                let target = r.completed_q_policy.unwrap();
+                assert_eq!(target.len(), r.children.len());
+                for (child, p) in r.children.iter().zip(target) {
+                    let expected = u32::from(child.action == Action::Pass);
+                    assert_eq!(child.visits, expected);
+                    assert_eq!(p, f64::from(expected));
+                }
+            }
+            for other in [
+                pos.clone().with_komi(-komi),
+                pos.clone().with_komi(0.),
+                pos.clone().with_passes(0),
+            ] {
+                let normal = search_at_ply(&other, cfg, 1, &RankedEvaluator, 1).unwrap();
+                assert!(!normal.claimed_pass);
+                assert_eq!(normal.stats.simulations, 64);
+                assert_ne!(normal.action, Action::Pass);
+            }
+        }
+        let plain = search_at_ply(&pos, grid_config(64), 1, &RankedEvaluator, 1).unwrap();
+        assert_eq!(plain.stats.simulations, 64);
+    }
+}
+
+#[test]
+fn winning_pass_excludes_no_op_placements_and_official_refusals() {
+    let mut cfg = grid_config(24);
+    cfg.apply_options("gumbel=4,gumbel-noise=1").unwrap();
+    for rules in [vgo_core::Ruleset::Vgo, vgo_core::Ruleset::Official] {
+        let pos = Position::new(0.4, vec![], Color::White)
+            .with_ruleset(rules)
+            .with_komi(0.01)
+            .with_passes(1);
+        let r = search_at_ply(&pos, cfg, 1, &RankedEvaluator, 1).unwrap();
+        assert_eq!(r.action, Action::Pass);
+        assert_eq!(r.children.len(), 1);
+        assert_eq!(r.children[0].prior, 1.0);
+        assert_eq!(r.completed_q_policy.unwrap(), vec![1.]);
+    }
+}

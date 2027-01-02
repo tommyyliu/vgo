@@ -91,7 +91,8 @@ pub struct SearchConfig {
 /// Gumbel root search, after Danihelka et al., "Policy improvement by planning
 /// with Gumbel" (ICLR 2022), following `mctx`'s `gumbel_muzero_policy`.
 ///
-/// The root samples `considered` moves without replacement by Gumbel-top-k
+/// A pass that immediately wins for the mover takes one terminal simulation.
+/// Otherwise the root samples `considered` moves without replacement by Gumbel-top-k
 /// over the whole policy, spends the budget on them by Sequential Halving, and
 /// plays the most-visited survivor with the best `g + logit + sigma(q)`. That
 /// final score is what makes small budgets safe: with one simulation it is the
@@ -316,7 +317,9 @@ pub struct ChildSummary {
 pub struct SearchResult {
     pub action: Action,
     pub children: Vec<ChildSummary>,
-    /// Gumbel's noise-free improved policy conditional on the returned children.
+    /// The engine confirmed that passing now ends the game with a win.
+    pub claimed_pass: bool,
+    /// Gumbel's improved policy, one-hot on pass for an exact win.
     pub completed_q_policy: Option<Vec<f64>>,
     pub stats: SearchStats,
     /// Child indices in the order the caller should try them. Under deterministic
@@ -359,6 +362,7 @@ impl SearchResult {
         Self {
             action,
             children,
+            claimed_pass: false,
             completed_q_policy: None,
             stats,
             order,
