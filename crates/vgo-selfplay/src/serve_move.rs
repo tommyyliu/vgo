@@ -11,7 +11,7 @@
 //! The protocol is one route. POST /move with the position:
 //!
 //! ```json
-//! {"radius": 0.0556, "toMove": "B", "komi": 0.18,
+//! {"radius": 0.0556, "toMove": "B", "komi": 0.18, "passes": 1,
 //!  "stones": [{"x": 0.5, "y": 0.5, "c": "B"}]}
 //! ```
 //!
@@ -20,7 +20,10 @@
 //! that scores at one komi and searches at another gets a confident move for a
 //! different game.
 //!
-//! and the reply is the chosen move plus what the search thought of it:
+//! `passes` counts consecutive passes, including no-op placements, and
+//! defaults to zero. Two passes mean the game is already over.
+//!
+//! The reply gives the chosen move and the search results.
 //!
 //! ```json
 //! {"pass": false, "x": 0.42, "y": 0.31, "visits": 121, "value": 0.18,
@@ -128,8 +131,17 @@ struct Arguments {
 struct Request {
     radius: f64,
     komi: f64,
+    passes: u32,
     to_move: Color,
     stones: Vec<Stone>,
+}
+
+impl Request {
+    fn into_position(self) -> Position {
+        Position::new(self.radius, self.stones, self.to_move)
+            .with_komi(self.komi)
+            .with_passes(self.passes)
+    }
 }
 
 fn parse_number(text: &str) -> Option<f64> {
@@ -205,7 +217,13 @@ fn parse_request(body: &str) -> Result<Request, String> {
         .or_else(|| field(body, "to_move"))
         .and_then(parse_color)
         .ok_or("missing or malformed \"toMove\"")?;
+    let passes = field(body, "passes")
+        .map(str::parse::<u32>)
+        .transpose()
+        .map_err(|_| "passes must be a nonnegative integer")?
+        .unwrap_or_default();
     Ok(Request {
+        passes,
         radius,
         komi,
         to_move,
@@ -393,7 +411,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         arguments.model.display()
     );
-    println!("POST /move with {{radius, toMove, stones:[{{x,y,c}}], komi?}}");
+    println!("POST /move with {{radius, toMove, stones:[{{x,y,c}}], komi?, passes?}}");
 
     let mut request_index: u64 = 0;
     for stream in listener.incoming() {
@@ -437,8 +455,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
         };
-        let position =
-            Position::new(request.radius, request.stones, request.to_move).with_komi(request.komi);
+        let position = request.into_position();
         // A client can post a finished or self-inconsistent board; refuse both
         // here rather than let the search fail deep inside on it.
         if position.phase() != Phase::Playing {
@@ -531,6 +548,25 @@ mod tests {
         // something else, and return a confident move for a game nobody plays.
         assert!(parse_request(r#"{"radius":0.05,"komi":"wat","toMove":"B","stones":[]}"#).is_err());
         assert!(parse_request(r#"{"radius":0.05,"komi":,"toMove":"B","stones":[]}"#).is_err());
+    }
+
+    #[test]
+    fn passes_reach_the_search_position() {
+        let parse = |n| {
+            parse_request(&format!(r#"{{"radius":0.05,"toMove":"W","passes":{n}}}"#))
+                .map(super::Request::into_position)
+        };
+        assert_eq!(
+            parse_request(BODY)
+                .unwrap()
+                .into_position()
+                .consecutive_passes(),
+            0
+        );
+        assert_eq!(parse("1").unwrap().consecutive_passes(), 1);
+        assert_eq!(parse("2").unwrap().phase(), vgo_core::Phase::Finished);
+        assert!(parse("-1").is_err());
+        assert!(parse("0.5").is_err());
     }
 
     #[test]

@@ -1095,9 +1095,7 @@ async function browserModelMove() {
   //
   // `passes` matters and is easy to omit: a search that thinks nobody has
   // passed does not know that passing now would end the game, so it can neither
-  // pass to close out a win nor see that passing while behind loses. Note that
-  // the server backend above does *not* send it -- vgo-serve-move's protocol has
-  // no field for it, so that path still has this blind spot.
+  // pass to close out a win nor see that passing while behind loses.
   const { pass, x, y, simulations, elapsed, candidates } = await bot.chooseMove({
     radius: state.radius,
     komi: state.komi,
@@ -1204,6 +1202,7 @@ async function serverModelMove() {
       // reply looks the same either way.
       komi: state.komi,
       toMove: state.toMove,
+      passes: state.passes,
       stones: state.stones.map(s => ({ x: s.x, y: s.y, c: s.c })),
     }),
   });

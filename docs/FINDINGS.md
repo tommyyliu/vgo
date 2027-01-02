@@ -18,6 +18,25 @@ What the project has learned, and how results get decided. Dated detail is in
 |---|---|
 | Value targets on 16 positions per game, at total value weight 1/16 (2026-11-04) | Two seeds trained on update 23's own window, 8 epochs as update 23 was, beat update 23 and its seed twin 172-28 on 1/38 at 800 simulations, every match 43-7; colour-swapped pairs 73-1. On a 450k window, 16 labels per game had the best held-out value MSE (0.58 against 0.99 unthinned), and policy KL fell as the value weight fell, flat at the no-value bound from 1/8 down. The loop now trains this on a 450k window, 3 epochs, 5% turnover |
 
+### Winning second passes (2026-12-21)
+
+Gumbel search takes a second pass whenever the engine confirms a terminal
+win for the mover ([E20](../spec/LEMMAS.md#e20-claiming-a-terminal-win-by-passing)).
+In 432 archived games across the 18, 28 and 38 unit boards, taking the first
+such win would have shortened 119 games by 3,120 plies in total. In ten games
+the player who passed up a win later lost. Five ended naturally and five hit
+the ply cap. Replaying those ten positions with the v2.0 model confirmed
+that both the updated browser bundle and the move server took all ten wins.
+Replay alone cannot establish an Elo gain.
+
+In a matched update 70 pilot on the 18 unit board (16 distinct seeds, 400
+simulations per turn), claiming shortened three games, preserved all winners
+and saved 6.94% of simulations. Batch time went from 65 to 70 seconds.
+The combined pass probe used 2.1% more simulations than baseline. Adding score
+tiebreaks and pass promotion to the probe went 16–16 against the probe alone
+and lost 5.22 points per game on average. Only the guaranteed win is enabled.
+Local records are in `artifacts/endgame-2026-12-21/experiment/`.
+
 ## Measured, not yet adopted
 
 | Result | Evidence |
